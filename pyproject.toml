@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "walk2graph"
+version = "0.3.0"
+description = "Semantic pedestrian graph extraction from walkable polygons"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+  {name = "Your Name"}
+]
+dependencies = [
+  "geopandas>=0.14",
+  "shapely>=2.0",
+  "networkx>=3.0",
+  "pandas>=2.0",
+  "numpy>=1.24",
+  "tqdm>=4.66"
+]
+
+[project.optional-dependencies]
+io = ["pyogrio>=0.7"]
+centerline = ["pygeoops>=0.5"]
+raster = ["scikit-image>=0.22"]
+notebook = ["jupyter", "matplotlib", "scikit-image>=0.22"]
+
+[tool.setuptools.packages.find]
+include = ["walk2graph*"]
