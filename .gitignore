@@ -1,0 +1,18 @@
+# Data (Turin source layers + raw city delivery) — not committed
+data/
+data_raw/
+
+# Pipeline outputs and QA renders
+out/
+*.gpkg
+*.pkl
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Notebook HTML exports
+*.html

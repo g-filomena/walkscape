@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "walk2graph"
-version = "0.3.0"
-description = "Semantic pedestrian graph extraction from walkable polygons"
+version = "0.6.0"
+description = "Routable pedestrian graph extraction from walkable-area polygons"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [
-  {name = "Your Name"}
+  {name = "Gabriele Filomena"}
 ]
 dependencies = [
   "geopandas>=0.14",
@@ -18,14 +18,15 @@ dependencies = [
   "networkx>=3.0",
   "pandas>=2.0",
   "numpy>=1.24",
-  "tqdm>=4.66"
+  "pygeoops>=0.4",
+  "pyogrio>=0.7"
 ]
 
 [project.optional-dependencies]
-io = ["pyogrio>=0.7"]
-centerline = ["pygeoops>=0.5"]
-raster = ["scikit-image>=0.22"]
-notebook = ["jupyter", "matplotlib", "scikit-image>=0.22"]
+test = ["pytest>=7"]
+notebook = ["jupyter", "matplotlib"]
+# Legacy only: the deprecated v0.5 Voronoi/raster skeletonizers in skeleton.py.
+legacy = ["scipy>=1.11", "scikit-image>=0.21"]
 
 [tool.setuptools.packages.find]
 include = ["walk2graph*"]
