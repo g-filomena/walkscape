@@ -9,8 +9,8 @@ walks. For pedestrian simulation and routing the sidewalks are the network.
 that network, in order: the ways are cut at junctions; every road, walkable or
 not, is grouped into streets and judged by the rules below; then the pedestrian
 filter (`walkscape.from_osm._osm.pedestrian_status`) keeps what is walkable. Only a
-walkway the filter keeps can stand for a road's sidewalk. The whole chain, with
-maps of Turin, is in ``docs/sidewalks_guide.md``.
+walkway the filter keeps can stand for a road's sidewalk. The whole chain, and what wins
+over what, is in ``docs/osm_manual.md``.
 
 The rules (`sidewalk_side_status`) in short:
 
@@ -2662,7 +2662,7 @@ def pedestrian_osm_status(
     (:func:`walkscape.from_osm._osm.buildings_from_osm`); the rules need them to tell the street
     from the road behind the houses.
 
-    In order (``docs/sidewalks_guide.md``):
+    In order (``docs/osm_manual.md``):
 
     1. the ways are cut at the vertices they share (:func:`split_at_junctions`);
     2. with ``sidewalk_policy="sidewalks"`` (default), every road that is not a walkway, walkable

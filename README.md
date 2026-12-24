@@ -42,8 +42,8 @@ Requires `geopandas`, `shapely>=2.0`, `networkx`, `numpy` and `pandas`. The extr
   `pedestrian_osm_status` returns every line with what each stage made of it,
   and the edges carry a report (`edges.attrs["sidewalk_report"]`).
 
-  **The chain, rule by rule, is in
-  [`docs/sidewalks_guide.md`](https://github.com/g-filomena/walkscape/blob/main/docs/sidewalks_guide.md).**
+  **How every line is decided, and in which order, is in the manual:
+  [`docs/osm_manual.md`](https://github.com/g-filomena/walkscape/blob/main/docs/osm_manual.md).**
 - **`walkscape.streets`** assigns each edge the street it belongs to:
   `street_corridors(edges)` adds `street_id`, `street_name`, `street_role` and
   `street_class`. A corso, its controviali and their sidewalks are one street; a

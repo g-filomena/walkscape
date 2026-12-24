@@ -1,6 +1,6 @@
 """Tests for the OSM chain of ``walkscape.from_osm.sidewalks``: cut at junctions, rules, then filter.
 
-The rules are in ``docs/sidewalks_guide.md``.
+The rules are in ``docs/osm_manual.md``.
 """
 
 from __future__ import annotations

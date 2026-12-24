@@ -5,6 +5,11 @@ version heading when one is cut.
 
 ## Unreleased
 
+### 2026-12-24 — the manual
+
+- `docs/osm_manual.md` says how every OSM line is decided and what wins over what. It replaces
+  `docs/sidewalks_guide.md`, which was behind the code.
+
 ### 2026-12-24 — the class of the street; buildings between two roads
 
 - **`street_class`** (`walkscape.streets.street_corridors`, `label_streets`): the class of the
@@ -60,7 +65,7 @@ first.
 cityImage 3.0.0 removed its `pedestrian` module (`filter_pedestrian_osm_features`,
 `pedestrian_network_from_osm_features`), on which the OSM functions stood. They now take only
 cityImage's `features_from_osm` and `network_from_lines` (`cityImage>=3.0.0`). The chain is in
-`docs/sidewalks_guide.md`.
+`docs/sidewalks_guide.md` (now `docs/osm_manual.md`).
 
 - **The pedestrian filter is walkscape's** (`walkscape.from_osm._osm.pedestrian_status`), copied from
   cityImage 2.x with one change: an `unclassified` road with no tags is kept (`ped=
