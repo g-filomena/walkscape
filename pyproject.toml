@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "walk2graph"
-version = "0.6.0"
-description = "Routable pedestrian graph extraction from walkable-area polygons"
+name = "walkscape"
+version = "0.7.0"
+description = "Pedestrian networks from OpenStreetMap, and measures along them"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {text = "GPL-3.0-or-later"}
+license = "GPL-3.0-or-later"
 authors = [
   {name = "Gabriele Filomena"}
 ]
@@ -17,16 +17,18 @@ dependencies = [
   "shapely>=2.0",
   "networkx>=3.0",
   "pandas>=2.0",
-  "numpy>=1.24",
-  "pygeoops>=0.4",
-  "pyogrio>=0.7"
+  "numpy>=1.24"
 ]
+
+[project.urls]
+Homepage = "https://github.com/g-filomena/walkscape"
+Changelog = "https://github.com/g-filomena/walkscape/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
-notebook = ["jupyter", "matplotlib"]
-# Legacy only: the deprecated v0.5 Voronoi/raster skeletonizers in skeleton.py.
-legacy = ["scipy>=1.11", "scikit-image>=0.21"]
+# walkscape.from_osm.sidewalks (OSM download, network), walkscape.streets.label_streets and
+# walkscape.isovists, which use cityImage's features_from_osm, network_from_lines and isovist_measures.
+streets = ["cityImage>=3.0.0"]
 
 [tool.setuptools.packages.find]
-include = ["walk2graph*"]
+include = ["walkscape*"]

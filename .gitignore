@@ -16,3 +16,22 @@ __pycache__/
 
 # Notebook HTML exports
 *.html
+
+# SSH key for the server, never committed
+id_ed25519
+id_ed25519.pub
+
+# HTTP cache of the OSM downloads
+cache/
+
+# Working notes, checks and figures: local only
+controllo/
+docs/img/
+TODO.md
+
+# Polygon pipeline: not in the repository for now
+walkscape/from_polygons/
+notebooks/
+tests/test_classes.py
+tests/test_connectivity.py
+tests/test_qa.py

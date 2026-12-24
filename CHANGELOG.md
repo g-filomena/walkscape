@@ -5,105 +5,190 @@ version heading when one is cut.
 
 ## Unreleased
 
-### 2026-09-19 — output quality audit
+### 2026-12-24 — the class of the street; buildings between two roads
 
-- Added `walk2graph/qa.py`: `audit()` scores a built graph on `off_surface`,
-  `zigzag`, `detour`, `duplicate`, `clutter` and dead ends, returns scalar
-  metrics plus a GeoDataFrame of the offending features. `builder.audit()` runs
-  it, stores it on `result.qa` (new field), and `export_gpkg` writes the flags
-  as layer `08_qa_flags`.
-- Added `qa.render_flags()`: writes the worst sites per flag as zoom tiles
-  (`out/qa_<flag>.png`). A number says a run got worse; only a picture says why,
-  and this is what made the duplicate-centerline defect below visible.
-- `off_surface` is the load-bearing check -- an edge outside the walkable
-  polygons is wrong by definition, so it catches false shortcuts, webbing and
-  bad stitch connectors without anyone having to look at a map.
-- **Found with it:** `pygeoops.centerline` emits a shared trunk once per branch,
-  and because it simplifies each branch separately the copies land 0.05-1 m
-  apart, so `unary_union` cannot dissolve them. 11.7 km of doubled centerline on
-  the 3x3 km centre (up to 294 m of two lines 7 cm apart).
-- Added `centerline_dedupe_tol` (default 0.0 = off) and `_dedupe_parallel`,
-  which keeps the longest branch and trims from each later branch only what is
-  already covered. At 1.0 m on Turin: duplicates 149 -> 30, length -2.4%,
-  connectivity 94.1% -> 94.6%. Left off by default pending review of the output.
-- Added `tests/test_qa.py` (12 tests); suite is now 19.
-- Baseline to watch for regressions on the 3x3 km centre, dedupe on:
-  `off_surface_pct` 0.77, `zigzag_edges` 0, `duplicate_edges` 30,
-  `clutter_nodes` 12, `main_component_pct` 94.59.
-- Two measurement cautions, both learned the hard way:
-  validate the reference surface before believing `off_surface` (it is measured
-  against `layer_components`, which do cover the input -- 1,324,229 m2 vs
-  1,324,944 m2); and `off_surface_pct` is length-outside / total-length, not the
-  length of flagged edges, which is several times larger.
-- `requirements.txt`: added pytest.
+- **`street_class`** (`walkscape.streets.street_corridors`, `label_streets`): the class of the
+  street each edge belongs to, an OSM `highway` value. Where sidewalks replace a carriageway its
+  class left the network with it. A sidewalk and a side road take the highest class among the
+  roads of their street within `max_width` of the edge's midpoint, reference roads included; a
+  sidewalk of no street along an unnamed road the class of that road; every other edge, crossings
+  and links that are not in OSM among them, its own `highway`. Unnamed `reference_roads` were
+  dropped, and now serve for this only. `highway`, the geometry and the other three columns do
+  not change.
+- **Two roads with buildings between them are not one street**, whatever their name: the service
+  road behind the houses of Via Plava made its south carriageway the middle of three roads, and
+  268 m of sidewalk went with it. Read on the roads joined in line, over at least half of the
+  points where they are side by side.
+- **The buildings are required.** `pedestrian_osm_status`, `pedestrian_osm_features`,
+  `pedestrian_network_from_osm_features`, `sidewalk_side_status`,
+  `centrelines_with_mapped_sidewalks`, `drop_mapped_centrelines` and `label_streets` take
+  `buildings` right after the highways; `pedestrian_network_from_osm` downloads them, and stops
+  if none come. New: `walkscape.from_osm.buildings_from_osm`.
 
-### 2026-09-19 — repo consolidation + connectivity fix
+### 2026-12-23 — the package is `walkscape`
 
-- Consolidated four parallel working folders (`walk2graph`, `walk2graph_`,
-  `walk2graph_v0_5_0`, `walk2graph_v0_6`) into one. Recovered the git repo and
-  packaging scaffolding from `walk2graph_`, and the original Turin data delivery
-  (now `data_raw/`) from `walk2graph_v0_6`; the v0.3-v0.5 trees held nothing else
-  unique and were removed.
-- Added `.gitignore` and untracked the committed `.pyc` files.
-- **Fixed a connectivity livelock.** `_bridge_components` treated a gap below
-  1e-9 m as "the lines already touch, re-noding will join them". At Gauss-Boaga
-  magnitudes one double-precision ulp is ~2.3e-10 m, so lines at `distance() = 0`
-  with `intersects() == False` hit that branch: nothing was added, yet the merge
-  was counted, so `repair_connectivity` (which broke on *intended* merges) span
-  `max_passes` and gave up with the network still broken. Sub-millimetre
-  near-misses are now welded onto a shared coordinate, and the repair loop
-  terminates on the achieved component count.
-  Centre window: 151 -> 143 components, 94.0% -> 94.1% of length in one
-  component, and the documented "nothing disconnected below
-  `stitch_component_gap`" invariant holds again (min gap 0.00 m -> 6.02 m).
-- Added `tests/` (7 connectivity regression tests, written at real projected
-  coordinates because the bug is magnitude-dependent).
-- README/CHANGELOG/pyproject rewritten for v0.6; they still described the v0.3
-  API.
+- Renamed from `walk2graph`, with the OSM network in **`walkscape.from_osm`** (`sidewalks`, `_osm`;
+  its public functions are importable from the subpackage) and `walkscape.streets` and
+  `walkscape.isovists` beside it.
+- The pipeline from polygons of walkable areas (`walk2graph`, up to 0.6.0) is not in the repository
+  for now, nor are its tests and notebook. `requirements.txt` is gone: `pyproject.toml` lists the
+  dependencies.
 
-## 0.6.0
+### 2026-12-23 — OSM: streets read from the drawing, junctions
 
-Centerline-based pipeline. Replaces the v0.3 classification/raster approach and
-the v0.5 Voronoi + raster medial axis skeletonizers.
+Measured on Turin and Krakow.
 
-- Skeleton is `pygeoops.centerline` with `extend=True`, run per layer component
-- Hole/solidity-aware open-area handling: empty compact squares get access-point
-  connectors, squares with internal obstacles keep their centerline
-- Cross-layer overlap dedup by drop-if-covered rather than `difference`
-- Connectivity stitching: endpoint snapping, T-junction bridging, noding, then a
-  minimum spanning forest over the remaining components
-- Short edges are collapsed onto a shared node instead of being deleted
-- Closed rings are split in half instead of being dropped
-- Weld sub-millimetre near-misses that `unary_union` cannot node, and terminate
-  the repair loop on achieved rather than intended merges — without this the
-  loop livelocked and left components disconnected below `stitch_component_gap`
-- Full-city run completes in ~60 s with `n_jobs=-1` (vectorised topology, STRtree
-  dedup, process-pool centerlines)
-- v0.5 skeletonizers and their parameters retained in a legacy block, off the
-  live path
+- **A road's place across its street comes from the drawing, not from its class.** With roads of
+  its street on both sides it is in the middle and goes; with roads on one side only it is an
+  outer road and goes only with a sidewalk line on its outer side. A controviale that OSM tags
+  `tertiary` for a stretch is a controviale (Corso Francia 1503878709). `street_role` is now
+  `"middle"` or `"outer"` (was `"main"` / `"side_road"`), `side_road_left_out` only
+  `"diverging"`; a street needs no `tertiary` road.
+- **Junctions.** The roads inside a closed ring of walkways and crossings go
+  (`removed_by="junction"`), except a named street that lies mostly inside with no walkway
+  beside it. Squares and roundabouts always go.
+- **Half-drawn crossings** are carried on, straight ahead, to the walkway in front
+  (`kept_by="crossing_link"`).
 
-## 0.3.0
+## 0.7.0 — 2026-11-30
 
-- Add raster-skeleton backend for complex/branched narrow corridors
-- Add raster configuration parameters
-- Make `complex_corridor_backend="raster"` the default
-- Preserve legitimate dangling corridor arms during skeleton extraction
-- Add synthetic branched-corridor demo
+The OSM modules (`sidewalks`, `streets`, `isovists`), on cityImage 3.0. Entries by date, newest
+first.
 
+### 2026-11-30 — OSM: download, rules, then the pedestrian filter
 
-## 0.2.0
+cityImage 3.0.0 removed its `pedestrian` module (`filter_pedestrian_osm_features`,
+`pedestrian_network_from_osm_features`), on which the OSM functions stood. They now take only
+cityImage's `features_from_osm` and `network_from_lines` (`cityImage>=3.0.0`). The chain is in
+`docs/sidewalks_guide.md`.
 
-Major conceptual reset.
+- **The pedestrian filter is walkscape's** (`walkscape.from_osm._osm.pedestrian_status`), copied from
+  cityImage 2.x with one change: an `unclassified` road with no tags is kept (`ped=
+  "noEvidence"`), like a residential one. `service` (but alleys) and `*_link` still need
+  evidence.
+- **The rules come before the filter.** Every road of the download, walkable or not, takes part
+  in the street groups and is judged by the rules: a `foot=no` side road is still a side road
+  (Corso Regina Margherita). The filter then decides what is in the network. **Only a walkway
+  the filter keeps can stand for a road's sidewalk**, and every walkway still closes a street.
+- **Ways are cut at junctions first** (`split_at_junctions`), as the rules were tuned on a
+  noded network. Nothing is merged or removed: the network is left for `clean_network`.
+- **`sidewalk_policy`** is `"sidewalks"` (default) or `"centrelines"`; `"keep_both"` is gone.
+- New public API in `walkscape.from_osm.sidewalks`: `pedestrian_network_from_osm(query, ...)`,
+  `pedestrian_network_from_osm_features`, `pedestrian_osm_features`, `pedestrian_osm_status`
+  (every line with what each stage made of it), `split_at_junctions`; and
+  `walkscape.from_osm._osm.highways_from_osm`. They replace `sidewalk_osm_features` and
+  `sidewalk_network_from_osm_features`. `label_streets` defaults to `"sidewalks"`.
+- The report adds what the filter left out, per highway class, and the network size.
 
-- Fill internal polygon rings before graph construction
-- Remove contained walkable sub-polygons
-- Resolve overlaps using semantic priority
-- Add oriented-envelope metrics
-- Add `axis_corridor` class for strong linear/rectangular polygons
-- Convert axis corridors, crossings, and manual connectors to long-axis lines
-- Convert open areas to sparse cross/diagonal mesh
-- Export full intermediate QA layers
+### 2026-11-16 — road centrelines beside drawn sidewalks: evidence per road
 
-## 0.1.0
+Implemented in `walkscape/from_osm/sidewalks.py`.
 
-Initial semantic graph scaffold.
+- **Line classes.** A plain cycleway (no `foot`) is not walkable and is removed.
+  A *sidewalk line*, the evidence on an untagged road, is `footway=sidewalk` or
+  a hybrid cycleway (`foot=yes|designated`). A generic footway, path or track
+  (a park path) is not one: Corso Mortara 36272–36275.
+- **Street groups.** Squares are never grouped (`SQUARE_NAME_PATTERNS`,
+  Italian, French, English and German names). Two roads with a walkway between
+  them over half their shared length are not one street (Corso Bolzano 2597).
+  A chain of side roads diverging ≥ 8° or at ≥ 10° on average is no side road
+  (Corso Moncalieri 6514, Via Madama Cristina 9231, Corso Venezia 41636). A
+  group has side roads only when they cover ≥ 50 % of its main carriageways,
+  measured on the whole street (Corso Casale 412/3356 is a dual carriageway).
+- **Per road, first rule wins.**
+  - *tagged*: a sidewalk tag, its own or carried along the carriageway, is
+    checked on the tagged sides only. If any walkway is drawn there (porticoes
+    of Via Po 49497 included), the road goes. A tag with nothing drawn does not
+    decide, but it counts as evidence.
+  - *main_carriageway*: a main carriageway with side roads goes, even when its
+    tag finds nothing (Corso Castelfidardo 45831).
+  - *side_road* / *dual_carriageway*: the road goes with a sidewalk line on
+    its outer side; the inner side faces the street. Corso Mortara: 41797 goes,
+    12092 stays.
+  - *sides*: any other road, **of any class**, goes with sidewalk lines on
+    every side (Via Sospello 3455).
+  - *unevidenced*: a road with no evidence at all **stays** by default.
+    `unevidenced="remove"` removes them from `min_rank` (`tertiary`) up.
+- Turin, default: 4,211 edges (202.5 km) removed, against 2,703 (184 km) on
+  2026-11-14; 795 removals leave a detour (915).
+
+### 2026-11-14 — road centrelines beside drawn sidewalks: streets first, then sides
+
+Rewritten from the 2026-11-13 version.
+
+- **Step 1, the street's cross-section.** Roads of the same name side by side
+  (parallel within 20°, within the street's width, over half of the shorter
+  one) are one street group. The `foot=no` roads the pedestrian filter left
+  out take part (`carriageways=`). A group needs a `tertiary` or higher road
+  (a main carriageway); `residential` and lower roads in it are side roads.
+  **Where a group has side roads, its main carriageways go**, whatever their
+  tags (Corso Ferrucci, Via Ala di Stura 44992 and 642, Corso Casale 9001).
+  Kept out of the groups: a road turning back more than 135° within 50 m
+  (Via Servais 1927, a U-turn; the internal road of Corso Chieri 13562), and
+  a road sharing both ends with the other (a bus bay, Corso Palermo). An
+  unnamed road takes the name of the same-class road it continues in line
+  (Corso Ferrucci 48943). A piece of carriageway up to 40 m long, in line at
+  both ends with grouped roads of its name and class, joins them (Corso
+  Galileo Ferraris 48858, across Via Tirreno).
+- **Step 2, what is left.** A main carriageway in a group without side roads
+  (a dual carriageway) stays only if a sidewalk is tagged on it
+  (`sidewalk=yes|both|left|right`) or carried to it: along the same
+  carriageway, forward and back, through the one segment in line at each end,
+  up to the first segment with sidewalk tags of its own, never to the other
+  carriageway (Via Reiss Romoli). Every other road goes when its sides are
+  `walkway` or `no` and one is `walkway`. Sidewalk lines are footway,
+  pedestrian, path and track, and a cycleway with `foot=yes|designated`; not
+  steps, corridor, bridleway or a plain cycleway. An untagged side counts as
+  `walkway` by geometry alone (80 %) only on a `tertiary` or higher road; a
+  side tagged `separate` at 50 %.
+- **The street's width is read from the city**, not fixed:
+  `carriageway_offset` bins the distances between same-name roads side by
+  side and takes where the histogram drops to three times its background
+  after the peak; 40 m with a warning when the city has too little of it.
+  Turin: 46 m.
+- Gone: the `carriageway` side state and the "between two side roads" test
+  (both replaced by step 1), and the pass that put back removals cutting part
+  of the network off. Isolated pieces are left for a look by hand.
+- `sidewalk_side_status` returns, per road, `street`, `street_group`,
+  `street_role`, `turns_back`, `sidewalk_carried` and `removed_by`
+  (`main_carriageway`, `dual_carriageway`, `sides`). The report counts each
+  step and carries the street width with its histogram.
+- Turin (`Torino_edges.gpkg`, 41,893 edges, 1,427 `foot=no` roads), 25 s:
+  1,936 street groups; removed 745 main carriageways (60.1 km), 1,346 dual
+  carriageways (97.5 km), 612 roads by their sides (26.4 km); 915 removals
+  leave their ends beyond the detour limit or apart. Edges tagged `separate`
+  left: 601 (30.1 km).
+
+### 2026-10-21 — sidewalks, streets and isovists, from cityImage
+
+- Added `walkscape.from_osm.sidewalks`: `sidewalk_network_from_osm_features` (and
+  `sidewalk_osm_features`), the walking-surface network that was cityImage's
+  `sidewalk_policy="sidewalks"`, with its rule fixed: a road's centreline goes
+  only when each side is `separate` or `no`, at least one is `separate`, and a
+  walkway is actually drawn along every `separate` side (parallel, on that
+  side, within 25 m, at 80% of points every 10 m; `sidewalk_coverage`,
+  `centrelines_with_mapped_sidewalks`). cityImage dropped any road with a
+  `separate` among its `sidewalk*` tags, so `sidewalk:left=separate` +
+  `sidewalk:right=yes` lost the right sidewalk, and a road tagged `separate`
+  with no walkway drawn beside it left a hole in the network. Left and right
+  follow the way's direction, as in OSM.
+- Added `walkscape.streets`: `street_corridors` (the street each edge of a
+  network belongs to: `street_id`, `street_name`, `street_role`, without
+  changing the network) and `label_streets` (the same for a network from
+  `cityImage.pedestrian_network_from_osm_features`, against the roads it left
+  out). Moved from cityImage before release, where they were
+  `street_corridors` and that function's `label_streets=True`.
+  `label_streets(..., sidewalk_policy="sidewalks")` labels the sidewalk
+  network, whose dropped centrelines take part as reference roads. On Turin's
+  41,893 OSM edges: 2,345 streets in six seconds.
+- Added `walkscape.isovists`: `street_isovists`, isovists from points along
+  every street summarised per street (`iso_area_mean`, `iso_area_min`,
+  `iso_compactness_mean`, `iso_occlusions_mean`, `iso_occlusivity_mean`).
+  Moved from cityImage before release; the measures on one isovist stay there
+  as `cityImage.isovist_measures`. Turin's 41,893 streets take about a minute
+  on eight processes.
+- Extra `streets` (`cityImage>=2.2.0`), needed by the networks, `label_streets`
+  and `street_isovists`; `street_corridors` and `sidewalk_coverage` need only
+  the core dependencies. OSM tag helpers shared by the three are in
+  `walkscape/from_osm/_osm.py`, copied from cityImage, whose versions are private.
+
