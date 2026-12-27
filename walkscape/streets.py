@@ -32,6 +32,11 @@ from .from_osm._osm import (
     _first_token,
     _line_geometries_only,
 )
+from .from_osm.sidewalks import LINKS
+
+# The links added to the network, by ``kept_by``; not the ends of sidewalks carried on, which are
+# sidewalks.
+ADDED_LINKS = set(LINKS) - {"sidewalk_link", "sidewalk_fill"}
 
 # Road classes from the most to the least important, for telling a carriageway from the side road
 # that runs beside it under the same name. ``*_link`` takes its parent's rank.
@@ -178,7 +183,7 @@ def street_corridors(
       the same test that joins one to a street, takes the class of that road (and still has no
       street);
     - every other edge has its own ``highway``: a crossing, a path, and a link that is not in OSM
-      (``kept_by="area_link"``), even where it runs beside a road.
+      (:data:`ADDED_LINKS`), even where it runs beside a road.
 
     Nothing is removed: every edge keeps its row, and the network is left as it is.
 
@@ -347,7 +352,7 @@ def street_corridors(
     own = [_first_token(h) for h in highways]
     classes = own[:n]
     ranked = ~walkway & (rank < len(ROAD_RANKS))
-    in_osm = (gdf["kept_by"] != "area_link").to_numpy(dtype=bool)
+    in_osm = np.array([_first_token(v) not in ADDED_LINKS for v in gdf["kept_by"]], dtype=bool)
     of_street = np.array([r in ("sidewalk", "side_road") for r in roles], dtype=bool)
     takes = np.flatnonzero(of_street & in_osm)
     giving = np.flatnonzero(ranked & (whole_street >= 0))

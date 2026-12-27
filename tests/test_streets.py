@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from shapely.geometry import LineString
 
-from walkscape.streets import label_streets, street_corridors
+from walkscape.streets import ADDED_LINKS, label_streets, street_corridors
 
 CRS = "EPSG:3003"
 NO_BUILDINGS = gpd.GeoDataFrame(geometry=[], crs=CRS)
@@ -350,6 +350,15 @@ def test_a_crossing_and_an_artificial_link_keep_their_highway():
     assert list(result.street_class) == ["primary", "footway", "footway", "footway", "primary"]
     # The link is a sidewalk of the corso by the three columns there were.
     assert list(result.street_role) == ["sidewalk", "crossing", "crossing", "sidewalk", "sidewalk"]
+
+
+@pytest.mark.parametrize("kept_by", sorted(ADDED_LINKS))
+def test_no_added_link_takes_the_class_of_the_street(kept_by):
+    roads = _edges([_row("primary", "Corso Regina", [(0, 0), (400, 0)])])
+    edges = _edges([_sidewalk([(0, 8), (200, 8)]), _row("footway", None, [(200, 8), (215, 8)]),
+                    _sidewalk([(215, 8), (400, 8)])]).assign(kept_by=[None, kept_by, None])
+    result = street_corridors(edges, reference_roads=roads)
+    assert list(result.street_class) == ["primary", "footway", "primary"]
 
 
 def test_a_crossing_and_an_artificial_link_beside_an_unnamed_road_keep_their_highway():

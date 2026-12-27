@@ -5,12 +5,12 @@ Where OSM maps a street's sidewalks as ways of their own (``highway=footway`` +
 time, down the middle of the carriageway: a third, parallel route that nobody
 walks. For pedestrian simulation and routing the sidewalks are the network.
 
-`pedestrian_network_from_osm` downloads every OSM highway and building of an area and builds
-that network, in order: the ways are cut at junctions; every road, walkable or
-not, is grouped into streets and judged by the rules below; then the pedestrian
-filter (`walkscape.from_osm._osm.pedestrian_status`) keeps what is walkable. Only a
-walkway the filter keeps can stand for a road's sidewalk. The whole chain, and what wins
-over what, is in ``docs/osm_manual.md``.
+`pedestrian_network_from_osm` downloads every OSM highway, building and marked crossing of an
+area and builds that network, in order: the ways are cut at junctions; every road, walkable or
+not, is grouped into streets and judged by the rules below; the pedestrian filter
+(`walkscape.from_osm._osm.pedestrian_status`) keeps what is walkable; and a last stage cleans what
+is left and joins what ends in nothing. Only a walkway the filter keeps can stand for a road's
+sidewalk. The whole chain, and what wins over what, is in ``docs/osm_manual.md``.
 
 The rules (`sidewalk_side_status`) in short:
 
@@ -23,7 +23,10 @@ in the network but is never a road's sidewalk. A plain cycleway (no ``foot``) is
 walkable and is removed, unless at both ends of its chain a pedestrian line
 carries on in line with it (:data:`CYCLEWAY_CONTINUATION_MAX_ANGLE`; never with
 ``foot=no``) and none already runs along it (:data:`CYCLEWAY_DOUBLED_OFFSET`): it is
-then a hybrid cycleway (``kept_by="continues_walkway"``). A
+then a hybrid cycleway (``kept_by="continues_walkway"``). Two more plain cycleways are: one whose
+own tags say it has a sidewalk (``kept_by="tagged_cycleway"``), and one that is the outer side of a
+street with no walkway there (:func:`_outer_cycleways`, ``kept_by="outer_cycleway"``), even with
+``foot=no`` where a road would otherwise stay in its place. A
 walkway is beside a road only where the road's points fall alongside it, not
 past its end (:data:`SIDEWALK_END_MARGIN`); a road in a tunnel sees only walkways
 in a tunnel, a road on a bridge only walkways on a bridge; a walkway with a name
@@ -56,7 +59,8 @@ rules need the buildings of the area as well as its highways.
 
 **Per road**, the first rule that applies decides:
 
-1. *tunnel*: a road in a tunnel with no sidewalk tag of its own goes;
+1. *tunnel*: a road in a tunnel with no sidewalk tag of its own goes, unless it is a short one
+   between two roads that stay (:data:`TUNNEL_SHORT_LENGTH`, ``kept_by="short_tunnel"``);
 2. *tagged*: a road with a sidewalk tagged on a side (``yes``, ``both``,
    ``left``, ``right``, ``separate``, its own or carried along the same
    carriageway) goes when a walkway is drawn along every tagged side, or a
@@ -92,15 +96,19 @@ crossing in it and a node inside where :data:`JUNCTION_MIN_ROADS` pieces of road
 that stays, between two crossings that end on it, closes the ring too. A named street that
 lies mostly inside with no walkway beside it stays, but not a square or a roundabout.
 
+**Walked on both sides.** Last, a road that is still in the network goes when a drawn walkway of
+any type, name or tag can be followed along it on both sides, from one end to the other
+(*walked_sides*, :func:`_walked_sides`): before the houses and before any other road, no further
+than 95 in 100 of the city's sidewalks stand from their roads, or along the houses, and not
+drifting away. A sidewalk that stops short beside it is carried on, straight ahead, to the first
+line in front (``kept_by="sidewalk_link"``); with nothing there, the road stays.
+
 How far apart the roads of a street may be is read from the city
 (:func:`carriageway_offset`), not fixed.
 
-A removal must not cut part of the network off, nor make people walk a long way
-round: the fewest, shortest lines go back that join it again (:func:`_reconnect`,
-``kept_by="reconnects"``), and so does a stretch of road between two nodes of the
-network where the way round without it is too long (:func:`_long_detours`,
-``kept_by="long_detour"``; never a road in a tunnel). ``removed_by`` still says which
-rule had taken it. A parking
+A removal must not cut part of the network off: the fewest, shortest lines go back
+that join it again (:func:`_reconnect`, ``kept_by="reconnects"``). ``removed_by`` still
+says which rule had taken it. A parking
 aisle that stands for a tagged sidewalk, or a parking aisle or a service road with no type
 and no access that is the outer road of a street with a road in the middle, stays in the
 network (``kept_by``).
@@ -110,7 +118,15 @@ network (``kept_by``).
 (*detached_outline*). A street-level area cut off from the network gets one short link
 to the nearest line of it, if it crosses no other road (:func:`_link_areas`,
 ``kept_by="area_link"``). These links and the ends of the crossings carried on are the only
-lines of the network that are not in OSM.
+lines of the network that are not in OSM, with the last metres of the sidewalks beside a road
+walked on both sides, and the missing ends of the sidewalks if ``fill_sidewalks`` is on
+(:func:`_missing_sidewalks`, ``kept_by="sidewalk_fill"``), until the last stage adds its own.
+
+**The last stage** works on the network the rules leave, a step at a time
+(`walkscape.from_osm._cleaning`): of two lines for one path one stays; roads that go on only as
+motorways, slip roads or long tunnels go; so do the rings of the roundabouts, with a way round in
+their place; what is left in the junctions and the short dead ends go; what ends in nothing is
+joined to the line in front, at a crossing first of all; and the crumbs joined to nothing go.
 
 Every run reports what each step removed and kept and
 what is left (``attrs["sidewalk_report"]``): the roads tagged ``separate`` that
@@ -120,10 +136,13 @@ Needs cityImage (`pip install walkscape[streets]`) for the download and the netw
 """
 from __future__ import annotations
 
+import copy
+import heapq
 import logging
 import re
 from collections import defaultdict
 from collections.abc import Iterable
+from types import SimpleNamespace
 from typing import Any
 
 import geopandas as gpd
@@ -131,6 +150,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import shapely
+from shapely.ops import substring
 
 from ._osm import (
     AREA_WALKWAY_HIGHWAYS,
@@ -139,6 +159,7 @@ from ._osm import (
     OSM_YES_VALUES,
     PED_NO_EVIDENCE,
     PEDESTRIAN_OK_FOOT_VALUES,
+    ROAD_HIGHWAYS,
     SEGREGATED_VALUES,
     WALKWAY_HIGHWAYS,
     _bearing_gap,
@@ -146,6 +167,7 @@ from ._osm import (
     _first_token,
     _require_cityimage,
     buildings_from_osm,
+    crossings_from_osm,
     highways_from_osm,
     pedestrian_status,
 )
@@ -174,6 +196,7 @@ SIDEWALK_END_MARGIN = 0.5
 # ``separate``. A ``separate`` side is looked at up to ``SIDEWALK_MAX_OFFSET`` (2026-12-23).
 SIDEWALK_ATTACHED_PERCENTILE = 90
 SIDEWALK_UNTAGGED_PERCENTILE = 50
+SIDEWALK_WALKED_PERCENTILE = 95
 SIDEWALK_GENERIC_MIN_SHARE = 0.10
 # The city's own distances are used where a ``footway=sidewalk`` runs along at least
 # ``SIDEWALK_LIMITS_MIN_SHARE`` of its road sides and ``SIDEWALK_LIMITS_MIN_KM`` in all; the
@@ -183,6 +206,7 @@ SIDEWALK_LIMITS_MIN_SHARE = 0.05
 SIDEWALK_LIMITS_MIN_KM = 1.0
 SIDEWALK_ATTACHED_FALLBACK = 10.4
 SIDEWALK_UNTAGGED_FALLBACK = 5.8
+SIDEWALK_WALKED_FALLBACK = 12.4
 # How many points are measured in one go: a bound on memory, no effect on the result.
 _BLOCK = 50_000
 # The roads those distances are measured from.
@@ -198,6 +222,20 @@ SIDEWALK_CYCLEWAY_FOOT = {"designated", "yes"}
 # bridge. ``tunnel=building_passage`` (under a building, walked through) is ground level.
 TUNNEL_VALUES = {"yes"}
 LEVEL_GROUND, LEVEL_TUNNEL, LEVEL_BRIDGE = 0, 1, 2
+# A tunnel up to this long in all, between two roads that stay, is an underpass: people walk it.
+TUNNEL_SHORT_LENGTH = 60.0
+
+# ``access=no`` or ``private`` is not read on these roads: there it is about vehicles, or left from
+# a building site. ``foot=no`` always is.
+ACCESS_UNREAD_HIGHWAYS = {f"{h}{link}" for h in ("primary", "secondary", "tertiary")
+                          for link in ("", "_link")}
+# A cycleway is the outer side of a street where, over ``OUTER_CYCLEWAY_SHARE`` of the points taken
+# every ``OUTER_CYCLEWAY_STEP`` metres, a road runs beside it (:func:`_outer_cycleways`).
+OUTER_CYCLEWAY_SHARE, OUTER_CYCLEWAY_STEP = 0.5, 8.0
+# The roads it can be the side of.
+OUTER_CYCLEWAY_ROADS = ROAD_HIGHWAYS - {"service", "busway", "construction", "raceway"}
+# The ways whose name is their own, not the name of a street.
+NAMELESS_HIGHWAYS = (WALKWAY_HIGHWAYS - {"pedestrian"}) | {"platform"}
 
 # Two roads of the same name are one street when one has the other parallel beside it (within
 # ``SIDEWALK_MAX_ANGLE``) and within the street's width over ``STREET_MIN_ALONGSIDE`` of its
@@ -226,8 +264,8 @@ NODE_TOLERANCE = 0.5
 # The pieces of a street between two removed pieces of it, continued in line by roads of its name
 # and class, go too up to ``STREET_GAP_MAX_LENGTH`` metres in all (:func:`_short_gap`).
 STREET_GAP_MAX_LENGTH = 40.0
-# A removed stretch goes back where the way round without it is longer than
-# max(DETOUR_RATIO * L, L + DETOUR_SLACK) (2026-12-23).
+# The report counts the removed roads whose ends are left further apart than
+# max(DETOUR_RATIO * L, L + DETOUR_SLACK) (:func:`_detours`). They do not go back (2026-12-24).
 DETOUR_RATIO = 1.5
 DETOUR_SLACK = 50.0
 
@@ -275,6 +313,31 @@ STUB_CONTINUATION_MAX_ANGLE = 30.0
 # degrees in ``CROSSING_TURNS`` at most, tried in that order, and no further than the city's
 # sidewalks stand from their roads (``sidewalk_limits``, ``attached``).
 CROSSING_TURNS = (0.0, 5.0, -5.0, 10.0, -10.0)
+# ``fill_sidewalks`` (2026-12-24): a drawn sidewalk that stops short is carried on along its road
+# where the road is one of ``FILL_HIGHWAYS`` and its tags say there is a sidewalk on that side
+# (:func:`_missing_sidewalks`): up to ``FILL_MAX_LENGTH`` metres, onto pieces of the road that
+# leave within ``FILL_MAX_ANGLE`` degrees of straight on, and joined to a walkway that passes
+# within ``FILL_REACH`` metres.
+FILL_HIGHWAYS = {"residential"}
+FILL_MAX_LENGTH = 300.0
+FILL_MAX_ANGLE = 30.0
+FILL_REACH = 2.5
+# A road walked on both sides goes, whatever its tags and the type or name of the walkways
+# (:func:`_walked_sides`). On each side, every ``WALKED_STEP`` metres, the first walkway met going
+# out from the road, before any building and any road parallel to it, no further than nearly all of
+# the city's sidewalks stand from their roads (``sidewalk_limits``, ``walked``, the
+# ``SIDEWALK_WALKED_PERCENTILE``); up to ``SIDEWALK_MAX_OFFSET`` for one that runs along the houses, with a front no more than
+# ``WALKED_FRONT`` metres behind it, or under an arcade up to ``WALKED_ARCADE`` metres deep.
+WALKED_STEP = 4.0
+WALKED_FRONT = 5.0
+WALKED_ARCADE = 6.0
+# The walkway may be missing at an end of the road, where it turns the corner: as far as the city's
+# sidewalks stand from their roads, or up to ``WALKED_CORNER`` metres where the end is reached on
+# foot. A gap, there or in the middle, is walked round on other walkways in at most
+# ``WALKED_ROUND`` times its length and ``WALKED_SLACK`` metres.
+WALKED_CORNER = 35.0
+WALKED_ROUND = 1.5
+WALKED_SLACK = 15.0
 # The middle of a junction: a closed ring of pedestrian lines no wider than a circle of
 # ``JUNCTION_MAX_RADIUS`` metres, with at least ``JUNCTION_MIN_CROSSINGS`` pieces of crossing in
 # it and, inside, a node where ``JUNCTION_MIN_ROADS`` pieces of road meet. The roads inside go
@@ -304,20 +367,30 @@ SQUARE_NAME_PATTERNS = (
 SIDE_STATES = ("walkway", "no", "attached", "missing", "open")
 # Values of ``removed_by``, in the order the rules apply (see the module docstring).
 REMOVAL_STEPS = ("plain_cycleway", "tunnel", "tagged", "main_carriageway", "side_road",
-                 "dual_carriageway", "sides", "unevidenced", "between_removed", "junction",
-                 "stub", "detached_outline")
+                 "dual_carriageway", "sides", "unevidenced", "between_removed", "walked_sides",
+                 "junction", "stub", "detached_outline", "doubled_line", "bridge",
+                 "underpass_ramp", "motor_only", "roundabout", "walkway_stub",
+                 "crossing_to_nothing", "detached")
 UNEVIDENCED_POLICIES = ("keep", "remove")
-# Values of ``kept_by``: why a line is in the network that the rules or the filter would leave
-# out. ``side_road_parking``, a parking aisle that is a side road; ``side_road_service``, a
-# service road with no type and no access that is a side road; ``parking_sidewalk``, a parking
-# aisle standing for the tagged sidewalk of a road that went; ``continues_walkway``, a plain
-# cycleway that carries walkways on in line at both ends; ``reconnects``, a line put back
-# because without it part of the network would be cut off; ``long_detour``, a removed road put
-# back because the way round without it is too long; ``crossing_link`` and ``area_link``, not OSM
-# lines: the end of a crossing drawn only up to a carriageway, and a short link added between a
-# pedestrian area cut off from the network and the line beside it.
-KEPT_BY = ("side_road_parking", "side_road_service", "parking_sidewalk", "continues_walkway",
-           "reconnects", "long_detour", "crossing_link", "area_link")
+# Values of ``kept_by``: why a line is in the network that the rules or the filter would leave out.
+# Lines of OSM first: ``side_road_parking``, a parking aisle that is a side road;
+# ``side_road_service``, a service road with no type and no access that is one;
+# ``parking_sidewalk``, a parking aisle standing for the tagged sidewalk of a road that went;
+# ``continues_walkway``, a plain cycleway that carries walkways on in line at both ends;
+# ``tagged_cycleway``, one with a sidewalk in its own tags; ``outer_cycleway``, one that is the outer
+# side of a street; ``short_tunnel``, an underpass; ``reconnects``, a line put back because without
+# it part of the network would be cut off; ``houses``, a road put back in front of houses with no
+# other line; ``closes_ring``, a line that closes the way round a roundabout; ``reaches_walkway``,
+# what takes a street to the walkway in front.
+KEPT_AS_DRAWN = ("side_road_parking", "side_road_service", "parking_sidewalk", "continues_walkway",
+                 "tagged_cycleway", "outer_cycleway", "short_tunnel", "reconnects", "houses",
+                 "closes_ring", "reaches_walkway")
+# Then the lines that are added (``docs/osm_manual.md``, sections 4.2, 6, 7.1 and 9): drawn lines
+# carried on (``crossing_link``, ``sidewalk_link`` and, only with ``fill_sidewalks``,
+# ``sidewalk_fill``) and links.
+LINKS = ("crossing_link", "sidewalk_link", "sidewalk_fill", "area_link", "ring_link", "corner_link",
+         "end_link", "road_link", "gap_link", "crossing_point_link")
+KEPT_BY = KEPT_AS_DRAWN + LINKS
 
 # Road classes from the most to the least important; ``*_link`` takes its parent's rank.
 _ROAD_RANKS = {
@@ -444,13 +517,14 @@ def _walkway_mask(features: gpd.GeoDataFrame) -> tuple[np.ndarray, np.ndarray]:
     """(walkway, sidewalk line) masks over the rows of ``features``.
 
     A walkway is any of :data:`WALKWAY_HIGHWAYS`, a walking surface in its own right and not a
-    road. A sidewalk line is a walkway that can stand for a road's sidewalk: one of
+    road; what is neither (:data:`ROAD_HIGHWAYS`), such as a platform, goes with the walkways. A
+    sidewalk line is a walkway that can stand for a road's sidewalk: one of
     :data:`SIDEWALK_HIGHWAYS`, or a hybrid cycleway (:func:`_hybrid_mask`), and never a
     ``footway=crossing``. A plain path (:func:`_plain_path_mask`) is one here, since it parts two
     roads like any other walkway, but it is never a road's sidewalk.
     """
     highways = [h or "" for h in _tag(features, "highway")]
-    walkway = np.array([h in WALKWAY_HIGHWAYS for h in highways], dtype=bool)
+    walkway = np.array([bool(h) and h not in ROAD_HIGHWAYS for h in highways], dtype=bool)
     footway = _tag(features, "footway")
     hybrid = _hybrid_mask(features)
     line = np.array([(h in SIDEWALK_HIGHWAYS or y) and fw != "crossing"
@@ -679,7 +753,8 @@ def _limits_from(lines: np.ndarray, highways: list[str | None], sides: dict[int,
     """:func:`sidewalk_limits`, from the projected lines, their ``highway``, what the tags say of
     each side of the roads (``{row: (left, right)}``) and the masks of the sidewalk lines and of
     the generic walkways."""
-    result = {"attached": SIDEWALK_ATTACHED_FALLBACK, "untagged": None, "method": "fallback",
+    result = {"attached": SIDEWALK_ATTACHED_FALLBACK, "untagged": None,
+              "walked": SIDEWALK_WALKED_FALLBACK, "method": "fallback",
               "km": 0.0, "share": 0.0, "generic_share": 0.0}
     ok = np.array([g is not None and g.geom_type == "LineString" for g in lines], dtype=bool)
     kind = np.array([h or "" for h in highways], dtype=object)
@@ -698,7 +773,7 @@ def _limits_from(lines: np.ndarray, highways: list[str | None], sides: dict[int,
     norm[norm == 0] = 1.0
     tx, ty = tx / norm, ty / norm
     x, y = shapely.get_x(points), shapely.get_y(points)
-    blocks = np.flatnonzero(ok & ~np.isin(kind, list(WALKWAY_HIGHWAYS)))
+    blocks = np.flatnonzero(ok & np.isin(kind, list(ROAD_HIGHWAYS)))
 
     def first(rays, targets, own=None):
         """Distance along each ray to the first target it crosses."""
@@ -737,9 +812,10 @@ def _limits_from(lines: np.ndarray, highways: list[str | None], sides: dict[int,
                   generic_share=round(only_generic / separate_km, 3) if separate_km else 0.0)
     untagged = SIDEWALK_UNTAGGED_FALLBACK
     if km >= SIDEWALK_LIMITS_MIN_KM and km / total >= SIDEWALK_LIMITS_MIN_SHARE:
-        attached, untagged = (float(np.percentile(near[drawn], q)) for q in
-                              (SIDEWALK_ATTACHED_PERCENTILE, SIDEWALK_UNTAGGED_PERCENTILE))
-        result.update(attached=round(attached, 1), method="city")
+        attached, untagged, walked = (
+            float(np.percentile(near[drawn], q)) for q in
+            (SIDEWALK_ATTACHED_PERCENTILE, SIDEWALK_UNTAGGED_PERCENTILE, SIDEWALK_WALKED_PERCENTILE))
+        result.update(attached=round(attached, 1), walked=round(walked, 1), method="city")
     else:
         log.warning("sidewalk limits: a sidewalk drawn along %.1f km of road sides (%.1f %%); "
                     "using %s m", km, 100 * km / total, SIDEWALK_ATTACHED_FALLBACK)
@@ -757,10 +833,11 @@ def sidewalk_limits(features: gpd.GeoDataFrame) -> dict:
     :data:`SIDEWALK_MAX_OFFSET` or the next road: how far the first ``footway=sidewalk`` (or
     hybrid cycleway) is.
 
-    Returns ``{"attached", "untagged", "method", "km", "share", "generic_share"}``: the limit on a
+    Returns ``{"attached", "untagged", "walked", "method", "km", "share", "generic_share"}``: the limit on a
     side with a sidewalk tagged on the road (:data:`SIDEWALK_ATTACHED_PERCENTILE`) and on a side
     with no tag (:data:`SIDEWALK_UNTAGGED_PERCENTILE`; None where the city does not draw its
-    sidewalks as generic walkways, :data:`SIDEWALK_GENERIC_MIN_SHARE`), ``"city"`` or
+    sidewalks as generic walkways, :data:`SIDEWALK_GENERIC_MIN_SHARE`), the limit for a road walked
+    on both sides (:data:`SIDEWALK_WALKED_PERCENTILE`, :func:`_walked_sides`), ``"city"`` or
     ``"fallback"``, the km of road sides with a sidewalk drawn along them and their share, and the
     share of the ``separate`` sides with only a generic walkway.
     """
@@ -1505,84 +1582,27 @@ def _short_gap(roads: _Roads, k: int, gone: np.ndarray) -> list[int]:
     return chain
 
 
-def _long_detours(node: np.ndarray, lengths: np.ndarray, network: np.ndarray,
-                  gone: np.ndarray, street: np.ndarray) -> np.ndarray:
-    """The removed roads (``gone``) to put back because the way round without them is too long.
-
-    A stretch is the removed pieces of one street (``street``, a key by line) from one node of
-    the network to the next. It goes back where the shortest way between its two ends is longer
-    than max(:data:`DETOUR_RATIO` * L, L + :data:`DETOUR_SLACK`). The shortest stretches are
-    looked at first, and one that goes back can be the way round for the next. Returns a mask."""
-    out = np.zeros(len(node), dtype=bool)
-    graph = nx.Graph()
-
-    def add(i: int) -> None:
-        a, b = int(node[i, 0]), int(node[i, 1])
-        if not graph.has_edge(a, b) or graph.edges[a, b]["length"] > lengths[i]:
-            graph.add_edge(a, b, length=float(lengths[i]))
-
-    for i in np.flatnonzero(network & (node[:, 0] >= 0)):
-        add(int(i))
-    pieces = np.flatnonzero(gone & (node[:, 0] >= 0))
-    at: dict[tuple, list[int]] = defaultdict(list)
-    for i in pieces:
-        for end in {int(node[i, 0]), int(node[i, 1])}:
-            at[end, street[i]].append(int(i))
-    stretches, seen = [], set()
-    for first in pieces:
-        for end in (0, 1):
-            start = int(node[first, end])
-            if start not in graph or (start, int(first)) in seen:
-                continue
-            path, here = [int(first)], int(node[first, 1 - end])
-            while here not in graph:
-                onward = [j for j in at[here, street[first]] if j not in path]
-                if len(onward) != 1:
-                    break
-                path.append(onward[0])
-                a, b = node[onward[0]]
-                here = int(b) if int(a) == here else int(a)
-            if here not in graph or here == start:
-                continue
-            seen |= {(start, path[0]), (here, path[-1])}
-            stretches.append((float(lengths[path].sum()), path, start, here))
-    for length, path, start, here in sorted(stretches, key=lambda x: (x[0], x[1])):
-        limit = max(DETOUR_RATIO * length, length + DETOUR_SLACK)
-        if here not in nx.single_source_dijkstra_path_length(graph, start, cutoff=limit,
-                                                             weight="length"):
-            out[path] = True
-            for i in path:
-                add(i)
-    return out
+def _between_removed(roads: _Roads, removed_by: np.ndarray, kept: np.ndarray) -> None:
+    """Removes, in ``removed_by`` (by row), the short pieces of a street between two removed pieces
+    of it (:func:`_short_gap`); never a row in ``kept``."""
+    row = roads.rows
+    gone = np.array([r >= 0 and removed_by[r] is not None for r in row], dtype=bool)
+    for k in np.flatnonzero(row >= 0):
+        if gone[k] or roads.key[k] is None:
+            continue
+        gap = _short_gap(roads, int(k), gone)
+        if any(kept[row[j]] for j in gap):
+            continue
+        for j in gap:
+            gone[j] = True
+            removed_by[row[j]] = "between_removed"
 
 
-def _rules(
-    features: gpd.GeoDataFrame,
-    buildings: gpd.GeoDataFrame,
-    carriageways: gpd.GeoDataFrame | None,
-    offset: float | None = None,
-    unevidenced_major: str = "keep",
-    unevidenced_tertiary: str = "keep",
-    square_name_patterns: Iterable[str] = SQUARE_NAME_PATTERNS,
-    evidence: np.ndarray | None = None,
-    connectors: np.ndarray | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, dict]:
-    """The rules that judge a road by itself and by its street, on every row of ``features``:
-    its status so far, what :func:`_settle` needs to look at the network (``work``, row by row),
-    its projected geometries, and what was read from the city: ``"street_width"``
-    (:func:`carriageway_offset`), ``"sidewalk_limits"`` (:func:`sidewalk_limits`) and
-    ``"buildings"``, how many of ``buildings`` could stand between two roads.
-
-    ``evidence`` (a boolean mask over the rows) limits the walkways that can stand for a
-    sidewalk: a walkway the pedestrian filter will drop is no reason to remove a road. Every
-    walkway still separates two roads (a street ends at it).
-
-    ``connectors`` (a mask) are lines the filter left out that may go back to join a part cut
-    off."""
-    for name, value in (("unevidenced_major", unevidenced_major),
-                        ("unevidenced_tertiary", unevidenced_tertiary)):
-        if value not in UNEVIDENCED_POLICIES:
-            raise ValueError(f"{name} must be one of {UNEVIDENCED_POLICIES}, not {value!r}")
+def _read_city(features: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame,
+               carriageways: gpd.GeoDataFrame | None, offset: float | None,
+               square_name_patterns: Iterable[str], unevidenced: tuple[str, str],
+               limits: dict | None = None) -> SimpleNamespace:
+    """What the rules read from the city, the same however they are applied (:func:`_judge`)."""
     n = len(features)
     projected = _projected(features)
     standing = _building_polygons(buildings, projected.crs)
@@ -1591,29 +1611,15 @@ def _rules(
                     "in front of them")
     geometries = shapely.line_merge(np.asarray(projected.geometry.values))
     classes = _line_classes(features)
-    usable = np.ones(n, dtype=bool) if evidence is None else np.asarray(evidence, dtype=bool)
     level = _levels(features)
-    lengths = np.array([g.length if g is not None else 0.0 for g in geometries])
     side_tags = _all_sides(features)
-    limits = _limits_from(geometries, _tag(features, "highway"), dict(enumerate(side_tags)),
-                          classes["sidewalk_line"], classes["generic"])
-
-    # A plain cycleway that carries walkways on in line at both ends is a walkway (2026-12-14),
-    # unless one is already drawn along it (2026-12-23).
-    node, leave, node_at = _end_nodes(geometries)
+    if limits is None:
+        limits = _limits_from(geometries, _tag(features, "highway"), dict(enumerate(side_tags)),
+                              classes["sidewalk_line"], classes["generic"])
     foot, access = _tag(features, "foot"), _tag(features, "access")
     closed = np.array([f in FOOT_NO_VALUES
                        or (a in EXCLUDED_ACCESS_VALUES and f not in PEDESTRIAN_OK_FOOT_VALUES)
                        for f, a in zip(foot, access, strict=True)], dtype=bool)
-    pedestrian = classes["walkway"] & ~classes["plain_cycleway"] & usable
-    continued = _continued_cycleways(node, leave, node_at, classes["plain_cycleway"] & ~closed,
-                                     pedestrian)
-    doubled = _doubled_cycleways(geometries, continued, pedestrian, level)
-    continued &= ~doubled
-    classes["line"] = classes["line"] | continued
-    classes["sidewalk_line"] = classes["sidewalk_line"] | continued
-    classes["plain_cycleway"] = classes["plain_cycleway"] & ~continued
-    usable = usable | continued
 
     roads = _Roads(projected, carriageways)
     patterns = [re.compile(p) for p in square_name_patterns]
@@ -1623,13 +1629,20 @@ def _rules(
     roads.key[square] = None
     mine = np.flatnonzero(roads.rows >= 0)
     row = roads.rows
+    own_names = (np.array([_name_key(v) for v in features["name"]], dtype=object)
+                 if "name" in features else np.full(n, None, dtype=object))
     # Names by row, for the rule that a named walkway is no sidewalk of a road of another name:
-    # a road's own (or the one it took from the road it continues), a walkway's own.
-    names = (np.array([_name_key(v) for v in features["name"]], dtype=object)
-             if "name" in features else np.full(n, None, dtype=object))
+    # a road's own (or the one it took from the road it continues), a walkway's own. The name of a
+    # cycleway is the name of the cycleway, not of another street, unless a street has it too.
+    names = own_names.copy()
     names[row[mine]] = road_names[mine]
+    highway = _tag(features, "highway")
+    streets = {v for v, h in zip(names, highway, strict=True)
+               if h is not None and h not in NAMELESS_HIGHWAYS}
+    beside_names = names.copy()
+    beside_names[[h == "cycleway" and v not in streets
+                  for v, h in zip(names, highway, strict=True)]] = None
 
-    # The street groups.
     points, counts = _alongside(roads, STREET_SEARCH_RADIUS)
     if offset is None:
         width = _offset_from(points, counts, roads.length)
@@ -1637,31 +1650,110 @@ def _rules(
         width = {"value": float(offset), "method": "given"}
     points = points[points["dist"].to_numpy() <= width["value"]]
     points = points[~_built_between(roads, points, standing)]
-    street = _streets(roads, points, counts, width["value"],
-                      separators=geometries[np.flatnonzero(classes["line"])])
+    tags = [side_tags[row[k]] if row[k] >= 0 else (None, None) for k in range(len(roads))]
+    carried = _carry_sidewalks(roads, tags, roads.level)
+    return SimpleNamespace(
+        n=n, features=features, geometries=geometries, classes=classes, level=level, limits=limits,
+        lengths=np.array([g.length if g is not None else 0.0 for g in geometries]),
+        ends=_end_nodes(geometries), closed=closed, roads=roads, mine=mine, square=square,
+        own_names=own_names, names=names, beside_names=beside_names, points=points, counts=counts,
+        width=width, tags=tags, carried=carried, unevidenced=unevidenced, streets={}, beside={},
+        place=np.array([v is not None and any(p.search(v) for p in patterns) for v in own_names],
+                       dtype=bool)
+        | np.array([v in ROUNDABOUT_VALUES for v in _tag(features, "junction")], dtype=bool),
+        read={"street_width": width, "sidewalk_limits": limits, "buildings": len(standing)})
+
+
+def _lines_beside(city: SimpleNamespace, kind: str, mask: np.ndarray) -> dict:
+    """The lines in ``mask`` beside every road (:func:`_beside_by_level`). The second time for one
+    ``kind`` it is measured again only near the lines that changed."""
+    targets = np.flatnonzero(mask)
+    rows = city.roads.rows[city.mine]
+
+    def measured(rows):
+        return _beside_by_level(city.geometries, rows, targets, city.level,
+                                names=city.beside_names)
+
+    if kind not in city.beside:
+        city.beside[kind] = targets, measured(rows)
+        return city.beside[kind][1]
+    first, found = city.beside[kind]
+    changed = np.setxor1d(first, targets)
+    if not len(changed):
+        return found
+    near = shapely.STRtree(city.geometries[rows]).query(
+        city.geometries[changed], predicate="dwithin", distance=SIDEWALK_MAX_OFFSET + 1.0)[1]
+    return {**found, **measured(rows[np.unique(near)])}
+
+
+def _carrying_on(city: SimpleNamespace, classes: dict, closed: np.ndarray, usable: np.ndarray
+                 ) -> tuple[np.ndarray, np.ndarray]:
+    """The plain cycleways that carry walkways on in line at both ends: they are walkways too
+    (2026-12-14), unless one is already drawn along them (2026-12-23); and the ones where it is."""
+    pedestrian = classes["walkway"] & ~classes["plain_cycleway"] & usable
+    continued = _continued_cycleways(*city.ends, classes["plain_cycleway"] & ~closed, pedestrian)
+    doubled = _doubled_cycleways(city.geometries, continued, pedestrian, city.level)
+    return continued & ~doubled, doubled
+
+
+def _judge(city: SimpleNamespace, usable: np.ndarray, service_beside: bool = False,
+           untagged: float | None = None, forbidden: np.ndarray | None = None
+           ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """The rules that judge a road by itself and by its street, applied once.
+
+    ``usable`` (a mask over the rows) are the walkways that can stand for a sidewalk. With
+    ``service_beside``, a parking aisle or a service road with no type can be a side road of the
+    others. ``untagged``, how far a generic walkway can be on a side with no tag, instead of the
+    city's own limit. ``forbidden`` (a mask), cycleways that are not there for anybody on foot.
+
+    Returns the status of every row, the walkways that can be used (``usable``, with the cycleways
+    that carry a walkway on), and the cycleways that would be but run beside a walkway."""
+    n, geometries, limits, row, mine = (city.n, city.geometries, city.limits, city.roads.rows,
+                                        city.mine)
+    classes, closed = dict(city.classes), city.closed
+    if forbidden is not None:
+        for kind in ("line", "sidewalk_line", "generic"):
+            classes[kind] = classes[kind] & ~forbidden
+        classes["plain_cycleway"] = classes["plain_cycleway"] | forbidden
+        closed = closed | forbidden
+    if untagged is None:
+        untagged = limits["untagged"]
+
+    continued, doubled = _carrying_on(city, classes, closed, usable)
+    classes["line"] = classes["line"] | continued
+    classes["sidewalk_line"] = classes["sidewalk_line"] | continued
+    classes["plain_cycleway"] = classes["plain_cycleway"] & ~continued
+    usable = usable | continued
+
+    # The street groups. A car park or a service road beside a road does not make it a street.
+    roads = copy.copy(city.roads)
+    if not service_beside:
+        roads.side_ok = roads.side_ok & ~(roads.parking | roads.plain_service)
+    key = service_beside, classes["line"].tobytes()
+    if key not in city.streets:
+        city.streets[key] = (
+            _streets(roads, city.points, city.counts, city.width["value"],
+                     separators=geometries[np.flatnonzero(classes["line"])]),
+            _street_beside(roads, city.points, city.counts, city.width["value"]))
+    street, own_street = city.streets[key]
     role, with_middle = street["role"], street["with_middle"]
 
     # What each side has.
-    own_street = _street_beside(roads, points, counts, width["value"])
-    tags = [side_tags[row[k]] if row[k] >= 0 else (None, None) for k in range(len(roads))]
-    carried = _carry_sidewalks(roads, tags, roads.level)
+    tags, carried = city.tags, city.carried
     effective = [tags[k] if any(t is not None for t in tags[k]) or carried[k] is None
                  else carried[k] for k in range(len(roads))]
     # A drawn sidewalk is looked for up to SIDEWALK_MAX_OFFSET; a generic walkway beside a side
     # with a sidewalk on it only as far as the city's own sidewalks stand from their roads.
-    on_lines = _beside_by_level(geometries, row[mine],
-                                np.flatnonzero(classes["sidewalk_line"] & usable), level,
-                                names=names)
-    on_generic = _beside_by_level(geometries, row[mine],
-                                  np.flatnonzero(classes["generic"] & usable), level, names=names)
+    on_lines = _lines_beside(city, "sidewalk_line", classes["sidewalk_line"] & usable)
+    on_generic = _lines_beside(city, "generic", classes["generic"] & usable)
     reach = np.full((n, 2), SIDEWALK_MAX_OFFSET)
     reach_untagged = np.full((n, 2), -1.0)
     for k in mine:
         for s in (0, 1):
             if effective[k][s] == "attached":
                 reach[row[k], s] = limits["attached"]
-            elif effective[k][s] is None and limits["untagged"] is not None:
-                reach_untagged[row[k], s] = limits["untagged"]
+            elif effective[k][s] is None and untagged is not None:
+                reach_untagged[row[k], s] = untagged
     any_left, any_right = _share(n, (on_lines, SIDEWALK_MAX_OFFSET), (on_generic, reach))
     # What stands for a sidewalk with no tag to say so.
     line_left, line_right = _share(n, (on_lines, SIDEWALK_MAX_OFFSET),
@@ -1732,8 +1824,8 @@ def _rules(
         else:
             removed_by[r] = sides_rule(r, sides)
         rank = roads.rank[k]
-        policy = (unevidenced_major if rank <= _ROAD_RANKS["secondary"]
-                  else unevidenced_tertiary if rank == _ROAD_RANKS["tertiary"] else "keep")
+        policy = (city.unevidenced[0] if rank <= _ROAD_RANKS["secondary"]
+                  else city.unevidenced[1] if rank == _ROAD_RANKS["tertiary"] else "keep")
         if (removed_by[r] is None and policy == "remove"
                 and all(t is None for t in sides)
                 and max(line[0][r], line[1][r]) < SIDEWALK_TAGGED_COVERAGE):
@@ -1742,14 +1834,7 @@ def _rules(
     # A short piece of a street between two removed pieces of it (in front of a side street's
     # mouth, where its sidewalk turns the corner) goes with them; several in a row too, up to
     # STREET_GAP_MAX_LENGTH in all (the middle of a crossing, cut by the other street).
-    gone_road = np.array([row[k] >= 0 and removed_by[row[k]] is not None
-                          for k in range(len(roads))], dtype=bool)
-    for k in mine:
-        if gone_road[k] or roads.key[k] is None:
-            continue
-        for j in _short_gap(roads, int(k), gone_road):
-            gone_road[j] = True
-            removed_by[row[j]] = "between_removed"
+    _between_removed(roads, removed_by, np.zeros(n, dtype=bool))
 
     # Parking aisles and service roads with no type and no access that stay: the outer road of a
     # street with a road in the middle, with no walkway drawn along it; a parking aisle standing for the
@@ -1764,30 +1849,6 @@ def _rules(
         r = row[p]
         if r >= 0 and removed_by[r] is None and kept_by[r] is None:
             kept_by[r] = "parking_sidewalk"
-
-    is_road = np.zeros(n, dtype=bool)
-    is_road[row[mine]] = True
-    own_names = (np.array([_name_key(v) for v in features["name"]], dtype=object)
-                 if "name" in features else np.full(n, None, dtype=object))
-    # A plain cycleway may join two parts only if the filter finds it walkable.
-    plain = np.array([v == "plain_cycleway" for v in removed_by], dtype=bool)
-    work = pd.DataFrame(
-        {
-            "name": names,
-            "own_name": own_names,
-            "way": features["id"].to_numpy(dtype=object) if "id" in features else None,
-            "usable": usable,
-            "is_road": is_road,
-            "may_join": doubled if connectors is None else doubled | np.asarray(connectors, bool),
-            "goes_back": usable & (~plain | (evidence is not None)),
-            "crossing": np.array([v == "crossing" for v in _tag(features, "footway")], bool),
-            "ground": (level == LEVEL_GROUND) & ~_off_street_level(features),
-            "place": np.array([v is not None and any(p.search(v) for p in patterns)
-                               for v in own_names], dtype=bool)
-            | np.array([v in ROUNDABOUT_VALUES for v in _tag(features, "junction")], bool),
-        },
-        index=features.index,
-    )
 
     def per_row(values, fill=None):
         out = np.full(n, fill, dtype=object)
@@ -1808,7 +1869,7 @@ def _rules(
             "tag_right": per_row([t[1] for t in tags]),
             "street": per_row(roads.key),
             "street_name_inherited": per_row(roads.inherited, False).astype(bool),
-            "square": per_row(square, False).astype(bool),
+            "square": per_row(city.square, False).astype(bool),
             "street_group": per_row(street["group"], -1).astype(int),
             "street_role": per_row(role),
             "side_road_left_out": per_row(street["left_out"]),
@@ -1818,10 +1879,136 @@ def _rules(
             "kept_by": kept_by,
             "drop": np.array([v is not None for v in removed_by], dtype=bool),
         },
+    )
+    return result, usable, doubled
+
+
+def _short_tunnels(city: SimpleNamespace, removed_by: np.ndarray, usable: np.ndarray) -> np.ndarray:
+    """The roads out as ``tunnel`` that are only an underpass: joined end to end no longer than
+    :data:`TUNNEL_SHORT_LENGTH`, walkable, with a road that stays at two ends. Returns a mask."""
+    out = np.zeros(city.n, dtype=bool)
+    node, _, at = city.ends
+    is_road = np.zeros(city.n, dtype=bool)
+    is_road[city.roads.rows[city.mine]] = True
+    graph = nx.MultiGraph()
+    graph.add_edges_from((int(node[i, 0]), int(node[i, 1]), int(i))
+                         for i in np.flatnonzero(removed_by == "tunnel") if node[i, 0] >= 0)
+    for nodes in nx.connected_components(graph):
+        own = [i for *_, i in graph.subgraph(nodes).edges(keys=True)]
+        stays = sum(any(is_road[j] and removed_by[j] is None and usable[j] for j, _ in at[m])
+                    for m in nodes)
+        if city.lengths[own].sum() <= TUNNEL_SHORT_LENGTH and usable[own].all() and stays > 1:
+            out[own] = True
+    return out
+
+
+def _rules(
+    features: gpd.GeoDataFrame,
+    buildings: gpd.GeoDataFrame,
+    carriageways: gpd.GeoDataFrame | None,
+    offset: float | None = None,
+    unevidenced_major: str = "keep",
+    unevidenced_tertiary: str = "keep",
+    square_name_patterns: Iterable[str] = SQUARE_NAME_PATTERNS,
+    evidence: np.ndarray | None = None,
+    connectors: np.ndarray | None = None,
+    limits: dict | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, dict]:
+    """The rules that judge a road by itself and by its street, on every row of ``features``
+    (:func:`_as_judged`): its status so far, what :func:`_settle` needs to look at the network
+    (``work``, row by row), its projected geometries, and what was read from the city:
+    ``"street_width"`` (:func:`carriageway_offset`), ``"sidewalk_limits"``
+    (:func:`sidewalk_limits`) and ``"buildings"``, how many of ``buildings`` could stand between
+    two roads.
+
+    ``evidence`` (a boolean mask over the rows) limits the walkways that can stand for a
+    sidewalk: a walkway the pedestrian filter will drop is no reason to remove a road. Every
+    walkway still separates two roads (a street ends at it).
+
+    ``connectors`` (a mask) are lines the filter left out that may go back to join a part cut
+    off. ``limits``, the distances of the city if they are known already.
+
+    The rules (:func:`_judge`) are applied more than once, since a line does not count the same
+    for every road: a ``service`` road is a side road only for the others of its kind; a ``foot=no``
+    cycleway stands only for the outer side of a street; and an outer road goes for any walkway on
+    its outer side, a path in the green too, up to the longest distance of the city."""
+    for name, value in (("unevidenced_major", unevidenced_major),
+                        ("unevidenced_tertiary", unevidenced_tertiary)):
+        if value not in UNEVIDENCED_POLICIES:
+            raise ValueError(f"{name} must be one of {UNEVIDENCED_POLICIES}, not {value!r}")
+    n = len(features)
+    city = _read_city(features, buildings, carriageways, offset, square_name_patterns,
+                      (unevidenced_major, unevidenced_tertiary), limits)
+    walkable = np.ones(n, dtype=bool) if evidence is None else np.asarray(evidence, dtype=bool)
+    outer_cycleway, forbidden = (
+        features[mark].fillna(False).to_numpy(dtype=bool, copy=True) if mark in features
+        else np.zeros(n, dtype=bool) for mark in ("outer_cycleway", "forbidden"))
+    # One that carries a walkway on is a walkway wherever it runs, not only the side of a street.
+    plain = {**city.classes, "plain_cycleway": city.classes["plain_cycleway"] | outer_cycleway}
+    carries_on = outer_cycleway & _carrying_on(city, plain, city.closed | forbidden, walkable)[0]
+    outer_cycleway &= ~carries_on
+    gone = lambda table: table["removed_by"].notna().to_numpy()  # noqa: E731
+    outer = lambda table: (table["street_role"] == "outer").to_numpy()  # noqa: E731
+
+    status, usable, doubled = _judge(city, walkable)
+    if forbidden.any():
+        without = _judge(city, walkable & ~forbidden, forbidden=forbidden)[0]
+        stays = gone(status) & ~gone(without) & ~outer(without) & ~forbidden
+        status.loc[stays] = without.loc[stays]
+        # The junctions read from here whether a road has a line beside it.
+        still = ~gone(status) & ~forbidden
+        status.loc[still, ["side_left", "side_right"]] = without.loc[still,
+                                                                     ["side_left", "side_right"]]
+
+    def with_a_path(table: pd.DataFrame, walkways: np.ndarray) -> tuple[pd.DataFrame, np.ndarray]:
+        """The outer roads that go for a walkway further than the untagged limit."""
+        wide = _judge(city, walkways, untagged=city.limits["walked"])[0]
+        return wide, (outer(table) & outer(wide) & ~gone(table)
+                      & wide["removed_by"].isin(["side_road", "dual_carriageway"]).to_numpy())
+
+    wide, more = with_a_path(status, walkable)
+    status.loc[more] = wide.loc[more]
+    # What is so only because of an outer cycleway, which stays as long as it is of use.
+    by_outer = np.zeros(n, dtype=bool)
+    if outer_cycleway.any():
+        before = _judge(city, walkable & ~outer_cycleway)[0]
+        gone_before = gone(before) | with_a_path(before, walkable & ~outer_cycleway)[1]
+        continues, did = ((table["kept_by"] == "continues_walkway").to_numpy()
+                          for table in (status, before))
+        by_outer = (gone(status) & ~gone_before) | (continues & ~did)
+    service = np.array([h == "service" for h in _tag(features, "highway")], dtype=bool)
+    if service.any():
+        status.loc[service] = _judge(city, walkable, service_beside=True)[0].loc[service]
+    removed_by, kept_by = _objects(status["removed_by"]), _objects(status["kept_by"])
+    short = _short_tunnels(city, removed_by, walkable)
+    removed_by[short], kept_by[short] = None, "short_tunnel"
+    kept_by[carries_on] = "continues_walkway"
+    status = status.assign(removed_by=removed_by, kept_by=kept_by,
+                           drop=np.array([v is not None for v in removed_by], dtype=bool))
+    status.index = features.index
+
+    is_road = np.zeros(n, dtype=bool)
+    is_road[city.roads.rows[city.mine]] = True
+    # A plain cycleway may join two parts only if the filter finds it walkable.
+    plain = removed_by == "plain_cycleway"
+    work = pd.DataFrame(
+        {
+            "name": city.names,
+            "own_name": city.own_names,
+            "way": features["id"].to_numpy(dtype=object) if "id" in features else None,
+            "usable": usable,
+            "is_road": is_road,
+            "may_join": doubled if connectors is None else doubled | np.asarray(connectors, bool),
+            "goes_back": usable & (~plain | (evidence is not None)),
+            "crossing": np.array([v == "crossing" for v in _tag(features, "footway")], bool),
+            "ground": (city.level == LEVEL_GROUND) & ~_off_street_level(features),
+            "place": city.place,
+            "outer_cycleway": outer_cycleway,
+            "by_outer_cycleway": by_outer,
+        },
         index=features.index,
     )
-    return result, work, geometries, {"street_width": width, "sidewalk_limits": limits,
-                                      "buildings": len(standing)}
+    return status, work, city.geometries, city.read
 
 
 def _objects(column: pd.Series) -> np.ndarray:
@@ -1948,6 +2135,420 @@ def _unfinished_crossings(work: pd.DataFrame, geometries: np.ndarray, node: np.n
     return links
 
 
+def _missing_sidewalks(lines: gpd.GeoDataFrame, status: pd.DataFrame, work: pd.DataFrame,
+                       geometries: np.ndarray, ends: tuple, network: np.ndarray,
+                       buildings: np.ndarray, reach: float, width: float) -> list[tuple]:
+    """The missing ends of the drawn sidewalks, as links for :func:`_cut_in`: ``(row it starts
+    from, row it reaches, line, row of the sidewalk)``.
+
+    A sidewalk that ends beside a road and meets nothing there is carried on along the road, at the
+    distance it had, up to the first walkway or street it meets; the service roads it crosses are
+    joined to it. Only where the road
+
+    - is one of :data:`FILL_HIGHWAYS`, in no street with other roads, and no square;
+    - has a tag of its own that says there is a sidewalk on that side, piece by piece;
+
+    and never through a building, nor across a road the network left out (that would be a crossing
+    nobody has drawn), nor where another road runs parallel on the outer side, within ``width``
+    and with no building before it: that is the middle of a street. ``reach`` is how far
+    from its road a sidewalk can stand, ``buildings`` the ones that can stand between two roads."""
+    node, leave, at = ends
+    highway, footway = _tag(lines, "highway"), _tag(lines, "footway")
+    ground, is_road = work["ground"].to_numpy(bool), work["is_road"].to_numpy(bool)
+    on = network & (node[:, 0] >= 0)
+    roads = np.flatnonzero(is_road & ground & (node[:, 0] >= 0))
+    walk = np.flatnonzero(on & ~is_road & ground)
+    if not len(roads) or not len(walk):
+        return []
+    degree = np.bincount(node[on].ravel(), minlength=node.max() + 1)
+    service = np.array([h == "service" for h in highway], dtype=bool)
+    alone = (np.array([h in FILL_HIGHWAYS for h in highway], dtype=bool) & is_road & ground
+             & status["street_role"].isna().to_numpy() & ~status["square"].to_numpy(bool))
+    tagged = np.column_stack([status[c].isin(["attached", "separate"]).to_numpy()
+                              for c in ("tag_left", "tag_right")])
+    street = _objects(status["street"])
+    joined = np.flatnonzero(on & ground)
+    wide = roads[~service[roads]]
+    road_tree, walk_tree = shapely.STRtree(geometries[roads]), shapely.STRtree(geometries[walk])
+    net_tree, wide_tree = shapely.STRtree(geometries[joined]), shapely.STRtree(geometries[wide])
+    wall_tree = shapely.STRtree(buildings)
+
+    def heading(row: int, along: float) -> np.ndarray:
+        x, y = _tangents(geometries[[row]], np.array([along]))
+        return np.array([x[0], y[0]]) / max(np.hypot(x[0], y[0]), 1e-9)
+
+    def parallel(a: np.ndarray, b: np.ndarray) -> bool:
+        return abs(float(a @ b)) >= np.cos(np.radians(SIDEWALK_MAX_ANGLE))
+
+    def beside(tip, ahead: np.ndarray) -> tuple[int, bool] | None:
+        """The road the sidewalk runs along where it ends, and whether it is drawn that way."""
+        here = shapely.Point(tip.x - 3 * ahead[0], tip.y - 3 * ahead[1])
+        best = None
+        for j in roads[road_tree.query(here, predicate="dwithin", distance=reach)]:
+            away = geometries[j].distance(here)
+            along = heading(j, geometries[j].project(here))
+            if away > 1.0 and parallel(along, ahead) and (best is None or away < best[0]):
+                best = away, int(j), bool(along @ ahead > 0)
+        return None if best is None else best[1:]
+
+    def carried_on(j: int, forward: bool, left: bool, tip):
+        """The road from beside ``tip`` on, as far as it can carry the sidewalk, and its rows."""
+        def has_sidewalk(row: int, forward: bool) -> bool:
+            return bool(alone[row] and tagged[row, 0 if left == forward else 1])
+
+        line = geometries[j] if forward else shapely.reverse(geometries[j])
+        start = line.project(tip)
+        if start > line.length - 0.1:  # the road is cut here: what counts is the next piece
+            start = line.length
+        elif not has_sidewalk(j, forward):
+            return None
+        xy = [tuple(c) for c in shapely.get_coordinates(substring(line, start, line.length))]
+        rows, end, length = [j], 1 if forward else 0, line.length - start
+        while length < FILL_MAX_LENGTH:
+            onward = [(k, e) for k, e in at[int(node[rows[-1], end])]
+                      if k not in rows and street[k] == street[j] and has_sidewalk(k, e == 0)
+                      and _in_line(leave[rows[-1], end], leave[k, e], FILL_MAX_ANGLE)]
+            if len(onward) != 1:
+                break
+            k, e = onward[0]
+            piece = shapely.get_coordinates(geometries[k])
+            xy += [tuple(c) for c in (piece if e == 0 else piece[::-1])[1:]]
+            rows.append(k)
+            end, length = 1 - e, length + geometries[k].length
+        return (shapely.LineString(xy), rows) if len(xy) > 1 else None
+
+    def in_the_middle(path, left: bool) -> bool:
+        found = 0
+        shares = np.linspace(0.1, 0.9, 7)
+        for share in shares:
+            here = path.interpolate(share, normalized=True)
+            x, y = _tangents(np.array([path], dtype=object), np.array([share * path.length]))
+            way = np.array([x[0], y[0]]) / max(np.hypot(x[0], y[0]), 1e-9)
+            out = np.array([-way[1], way[0]]) * (1 if left else -1)
+            ray = shapely.LineString([(here.x, here.y), (here.x + width * out[0],
+                                                         here.y + width * out[1])])
+            wall = min((here.distance(ray.intersection(buildings[b]))
+                        for b in wall_tree.query(ray, predicate="intersects")), default=np.inf)
+            for k in wide[wide_tree.query(ray, predicate="intersects")]:
+                hit = shapely.shortest_line(here, ray.intersection(geometries[k]))
+                if hit.length < wall and parallel(
+                        heading(k, geometries[k].project(shapely.get_point(hit, -1))), way):
+                    found += 1
+                    break
+        return found >= len(shares) / 2
+
+    fills = []
+    drawn = np.array([h == "footway" and f in (None, "sidewalk")
+                      for h, f in zip(highway, footway, strict=True)], dtype=bool)
+    for i in walk[drawn[walk]]:
+        for end in (0, 1):
+            tip = shapely.get_point(geometries[i], 0 if end == 0 else -1)
+            if (degree[node[i, end]] != 1
+                    or len(walk_tree.query(tip, predicate="dwithin", distance=0.05)) > 1):
+                continue
+            back = min(5.0, geometries[i].length)
+            before = geometries[i].interpolate(back if end == 0 else geometries[i].length - back)
+            ahead = np.array([tip.x - before.x, tip.y - before.y])
+            if not np.hypot(*ahead):
+                continue
+            ahead /= np.hypot(*ahead)
+            road = beside(tip, ahead)
+            if road is None:
+                continue
+            j, forward = road
+            foot = geometries[j].interpolate(geometries[j].project(tip))
+            away = np.array([tip.x - foot.x, tip.y - foot.y])
+            left = bool(ahead[0] * away[1] - ahead[1] * away[0] > 0)
+            onward = carried_on(j, forward, left, tip)
+            if onward is None:
+                continue
+            axis, rows = onward
+            path = shapely.offset_curve(axis, np.hypot(*away) * (1 if left else -1),
+                                        join_style="mitre")
+            if path.geom_type != "LineString" or path.is_empty:
+                continue
+            xy = shapely.get_coordinates(path)
+            if np.hypot(*(xy[0] - [tip.x, tip.y])) > np.hypot(*(xy[-1] - [tip.x, tip.y])):
+                xy = xy[::-1]
+            # A little past the end of the road, to touch the street it ends on.
+            step = xy[-1] - xy[-2]
+            xy = np.vstack([[tip.x, tip.y], xy[1:],
+                            xy[-1] + step / max(np.hypot(*step), 1e-9) * FILL_REACH])
+            path = shapely.LineString(xy)
+
+            meets = []  # how far along, the row met, where
+            for k in joined[net_tree.query(path, predicate="intersects")]:
+                if k == i or k in rows:
+                    continue
+                for part in shapely.get_parts(shapely.intersection(path, geometries[k])):
+                    point = shapely.get_point(part, 0) if part.geom_type != "Point" else part
+                    if path.project(point) > 0.05:
+                        meets.append((path.project(point), int(k), point))
+            for k in walk[walk_tree.query(path, predicate="dwithin", distance=FILL_REACH)]:
+                if k == i:
+                    continue
+                near = shapely.get_parts(
+                    shapely.intersection(path, shapely.buffer(geometries[k], FILL_REACH)))
+                along = min((path.project(shapely.get_point(part, 0)) for part in near
+                             if part.geom_type == "LineString"), default=None)
+                if along is not None and not any(m == k and a < along + 6 for a, m, _ in meets):
+                    meets.append((along, int(k), shapely.get_point(
+                        shapely.shortest_line(path.interpolate(along), geometries[k]), -1)))
+            meets.sort(key=lambda m: m[0])
+            stop = next((n for n, m in enumerate(meets) if not service[m[1]]), None)
+            if stop is None:
+                continue
+            whole = substring(path, 0, meets[stop][0])
+            if whole.geom_type != "LineString":  # it touches the walkway where it starts
+                whole = shapely.LineString([tip, meets[stop][2]])
+            walls = buildings[wall_tree.query(whole, predicate="intersects")]
+            # Up to a metre before its end, where it meets a street of the network.
+            across = wide[wide_tree.query(substring(whole, 0, max(whole.length - 1.0, 0.0)),
+                                          predicate="dwithin", distance=NODE_TOLERANCE)]
+            if (any(shapely.length(shapely.intersection(whole, b)) > 1.0 for b in walls)
+                    or not set(across.tolist()) <= {*rows, meets[stop][1]}
+                    or in_the_middle(whole, left)):
+                continue
+            fills.append((whole, int(i), tip, meets[:stop + 1], path))
+
+    links, taken = [], []
+    for whole, i, tip, meets, path in sorted(fills, key=lambda f: (f[0].length, f[1])):
+        # The same gap, from its other end.
+        if any(whole.hausdorff_distance(other) < 4.0 for other in taken):
+            continue
+        taken.append(whole)
+        start, row, first = 0.0, i, tip
+        for along, k, point in meets:
+            inner = [c for c in shapely.get_coordinates(path)
+                     if start + 0.01 < path.project(shapely.Point(c)) < along - 0.01]
+            links.append((row, k, shapely.LineString([(first.x, first.y), *map(tuple, inner),
+                                                      (point.x, point.y)]), i))
+            start, row, first = along, k, point
+    return links
+
+
+def _area_surfaces(lines: gpd.GeoDataFrame, geometries: np.ndarray
+                   ) -> tuple[np.ndarray, np.ndarray]:
+    """For each line the number of the pedestrian area whose outer outline it is part of, -1 for
+    any other line, and the surfaces of the areas, holes filled."""
+    number = np.full(len(lines), -1, dtype=int)
+    outer = np.flatnonzero(np.array([r == "outer" for r in lines["area_ring"]], dtype=bool)
+                           if "area_ring" in lines and "id" in lines else [])
+    if not len(outer):
+        return number, np.array([], dtype=object)
+    number[outer], _ = pd.factorize(lines["id"].to_numpy(dtype=object)[outer])
+    surfaces = [shapely.unary_union(shapely.get_parts(shapely.polygonize(geometries[rows])))
+                for rows in pd.Series(outer).groupby(number[outer]).agg(list)]
+    return number, np.array(surfaces, dtype=object)
+
+
+def _across(points: np.ndarray, out: np.ndarray, heading: np.ndarray, of: np.ndarray,
+            geometries: np.ndarray, targets: np.ndarray) -> pd.DataFrame:
+    """The lines of ``targets`` (rows of ``geometries``) met going out from each point (``out``, one
+    direction per point) up to :data:`SIDEWALK_MAX_OFFSET`, where they run parallel to ``heading``:
+    the point, the row met and how far it is, nearest first. The line a point is on (``of``) is
+    not met."""
+    xy = shapely.get_coordinates(points)
+    rays = shapely.linestrings(np.stack([xy + out * 0.2, xy + out * SIDEWALK_MAX_OFFSET], axis=1))
+    p, k = shapely.STRtree(geometries[targets]).query(rays, predicate="intersects")
+    k = targets[k]
+    p, k = p[of[p] != k], k[of[p] != k]
+    far = shapely.distance(points[p], shapely.intersection(rays[p], geometries[k]))
+    met = shapely.points(xy[p] + out[p] * far[:, None])
+    ux, uy = _tangents(geometries[k], shapely.line_locate_point(geometries[k], met))
+    parallel = _bearing_gap(np.degrees(np.arctan2(heading[p, 1], heading[p, 0])) % 180.0,
+                            np.degrees(np.arctan2(uy, ux)) % 180.0) <= SIDEWALK_MAX_ANGLE
+    return pd.DataFrame({"p": p[parallel], "row": k[parallel], "far": far[parallel],
+                         "met": met[parallel]}).sort_values("far", kind="stable")
+
+
+def _walked_sides(work: pd.DataFrame, geometries: np.ndarray, level: np.ndarray, ends: tuple,
+                  network: np.ndarray, candidates: np.ndarray, buildings: np.ndarray,
+                  reach: float, link_reach: float,
+                  areas: tuple[np.ndarray, np.ndarray]) -> tuple[np.ndarray, list[tuple]]:
+    """The roads of ``candidates`` walked from one end to the other on both sides, on the drawn
+    walkways of the network, and the links that finish the sidewalks that stop short beside them,
+    for :func:`_cut_in`.
+
+    Tags are not read, nor the type and the name of a walkway. What a side needs:
+
+    - a walkway along the road (:data:`WALKED_STEP`): the first one before the houses, not beyond
+      another road parallel to it, within ``reach`` or along the houses, in the same connected
+      part of the network as the road or in the main one; a crossing carries it over the mouth of
+      a side street, but crossings alone are no side: the middle of a junction is judged as one
+      (:func:`_junction_roads`);
+    - that is not, past ``link_reach``, the outline of a square the road runs through
+      (``areas``, :func:`_area_surfaces`): it goes round the square. Nearer than that the area
+      is the street itself, drawn from front to front, and its outline the two sidewalks;
+    - that keeps along it: it does not drift away at :data:`SIDE_ROAD_MAX_DIVERGENCE` degrees or
+      more, like a path that leaves for the middle of a garden;
+    - with no gap that cannot be walked round, and up to the ends of the road, but for the corners;
+    - that does not end in nothing beside the road, unless the road is a dead end: one that does
+      is carried on straight ahead to the first line of the network, within ``link_reach``, never
+      through a building nor across a road the network left out; with nothing there, the road
+      stays."""
+    n = len(geometries)
+    goes = np.zeros(n, dtype=bool)
+    node, _, _ = ends
+    is_road, crossing = work["is_road"].to_numpy(bool), work["crossing"].to_numpy(bool)
+    on = network & (node[:, 0] >= 0)
+    lengths = np.array([g.length if g is not None else 0.0 for g in geometries])
+    walk = np.flatnonzero(on & ~is_road)
+    rows = np.flatnonzero(candidates & on & is_road & (lengths >= 3 * WALKED_STEP))
+    if not len(walk) or not len(rows):
+        return goes, []
+    near = shapely.STRtree(geometries[walk]).query(geometries[rows], predicate="dwithin",
+                                                   distance=SIDEWALK_MAX_OFFSET)[0]
+    rows = rows[np.unique(near)]
+    if not len(rows):
+        return goes, []
+    roads = np.flatnonzero(is_road & (node[:, 0] >= 0))
+    part = _parts(geometries, network)
+    counts, of, _, at = _sampled(geometries[rows], WALKED_STEP)
+    own = geometries[rows][of]
+    points = shapely.line_interpolate_point(own, at)
+    heading = np.column_stack(_tangents(own, at))
+    heading /= np.maximum(np.hypot(*heading.T), 1e-9)[:, None]
+    xy = shapely.get_coordinates(points)
+    wall_tree = shapely.STRtree(buildings)
+    outline, surfaces = areas
+    p, a = shapely.STRtree(surfaces).query(points, predicate="within")
+    crossed_areas = p * max(len(surfaces), 1) + a
+    sides = []
+    for sign in (1.0, -1.0):
+        out = sign * np.column_stack([-heading[:, 1], heading[:, 0]])
+        rays = shapely.linestrings(np.stack(
+            [xy + out * 0.2, xy + out * (SIDEWALK_MAX_OFFSET + WALKED_FRONT)], axis=1))
+        wall = np.full(len(points), np.inf)
+        p, b = wall_tree.query(rays, predicate="intersects")
+        np.minimum.at(wall, p, shapely.distance(points[p],
+                                                shapely.intersection(rays[p], buildings[b])))
+        beyond = _across(points, out, heading, rows[of], geometries, roads)
+        beyond = beyond[level[beyond["row"]] == level[rows[of[beyond["p"]]]]]
+        next_road = np.full(len(points), np.inf)
+        np.minimum.at(next_road, beyond["p"], beyond["far"])
+        found = _across(points, out, heading, rows[of], geometries, walk)
+        p, k, far = (found[c].to_numpy() for c in ("p", "row", "far"))
+        road = rows[of[p]]
+        ok = ((far <= next_road[p] + 1.0) & ((part[k] == part[road]) | (part[k] == 0))
+              & ((level[road] == LEVEL_GROUND) | (level[k] == level[road])))
+        round_square = (outline[k] >= 0) & (far > link_reach)
+        ok &= ~(round_square & np.isin(p * max(len(surfaces), 1) + outline[k], crossed_areas))
+        # Past the front of a building only under the building itself: an arcade.
+        arcade = np.zeros(len(p), dtype=bool)
+        arcade[wall_tree.query(found["met"].to_numpy(), predicate="dwithin", distance=1.0)[0]] = True
+        ok &= (far <= wall[p] + 1.0) | (arcade & (far <= wall[p] + WALKED_ARCADE))
+        first = found[ok].drop_duplicates("p")
+        far, line = np.full(len(points), np.inf), np.full(len(points), -1)
+        far[first["p"]], line[first["p"]] = first["far"], first["row"]
+        sides.append((far, line, np.isfinite(wall) & (wall <= far + WALKED_FRONT)))
+
+    # The walkways as a graph, to walk round a gap.
+    steps: dict[int, list[tuple[int, float, int]]] = defaultdict(list)
+    for i in walk:
+        a, b = int(node[i, 0]), int(node[i, 1])
+        steps[a].append((b, lengths[i], int(i)))
+        steps[b].append((a, lengths[i], int(i)))
+    degree = np.bincount(node[on].ravel(), minlength=node.max() + 1)
+    drawn_at = np.bincount(node[node[:, 0] >= 0].ravel(), minlength=node.max() + 1)
+    joined = np.flatnonzero(on)
+    net_tree, road_tree = shapely.STRtree(geometries[joined]), shapely.STRtree(geometries[roads])
+
+    def walked(line: int, here, limit: float):
+        """The walkways reached on walkways from the point ``here`` of ``line`` in ``limit``
+        metres."""
+        along = geometries[line].project(here)
+        heap = [(along, int(node[line, 0])), (lengths[line] - along, int(node[line, 1]))]
+        heapq.heapify(heap)
+        seen = set()
+        while heap:
+            far, x = heapq.heappop(heap)
+            if x in seen or far > limit:
+                continue
+            seen.add(x)
+            for y, length, i in steps[x]:
+                yield i
+                heapq.heappush(heap, (far + length, y))
+
+    def carried_on(line: int, end: int, road: int):
+        """The link from an end of ``line`` in nothing straight on to the line in front."""
+        tip = shapely.get_point(geometries[line], 0 if end == 0 else -1)
+        back = min(5.0, lengths[line])
+        before = geometries[line].interpolate(back if end == 0 else lengths[line] - back)
+        ahead = np.array([tip.x - before.x, tip.y - before.y])
+        if not np.hypot(*ahead):
+            return None
+        ahead /= np.hypot(*ahead)
+        here = np.array([tip.x, tip.y])
+        ray = shapely.LineString([here + ahead * 0.1, here + ahead * link_reach])
+        hits = [(shapely.shortest_line(tip, shapely.intersection(ray, geometries[j])), int(j))
+                for j in joined[net_tree.query(ray, predicate="intersects")]
+                if j not in (line, road)]
+        if not hits:
+            return None
+        link, j = min(hits, key=lambda hit: hit[0].length)
+        walls = buildings[wall_tree.query(link, predicate="intersects")]
+        crossed = roads[road_tree.query(link, predicate="intersects")]
+        if (any(shapely.length(shapely.intersection(link, b)) > 1.0 for b in walls)
+                or len(np.setdiff1d(crossed, [j]))):
+            return None
+        return line, j, link, line
+
+    def side(road: int, first: int, count: int, which: int) -> list[tuple] | None:
+        """The links one side needs, none for a side walked as it is; None for one that is not."""
+        far, line, front = (a[first:first + count] for a in sides[which])
+        drawn = np.isfinite(far)
+        front = front & drawn
+        ok = drawn & ((far <= reach) | (front & (front.sum() >= 0.5 * drawn.sum())))
+        length, where = lengths[road], at[first:first + count]
+        if ok.sum() < 2 or (ok.mean() < 0.5 and length > 2 * WALKED_CORNER):
+            return None
+        if crossing[line[ok]].mean() > 0.5:
+            return None
+        spread = np.percentile(far[ok], 90) - np.percentile(far[ok], 10)
+        if np.degrees(np.arctan2(spread, 0.8 * ok.mean() * length)) >= SIDE_ROAD_MAX_DIVERGENCE:
+            return None
+        found = np.flatnonzero(ok)
+        for a, b in zip(found[:-1], found[1:], strict=True):
+            if b - a > 2 and line[a] != line[b]:
+                limit = WALKED_ROUND * (where[b] - where[a]) + WALKED_SLACK
+                if line[b] not in walked(line[a], points[first + a], limit):
+                    return None
+        links = []
+        for last, end in ((found[0], 0), (found[-1], 1)):
+            gap = where[last] if end == 0 else length - where[last]
+            tip = shapely.get_point(geometries[road], 0 if end == 0 else -1)
+            if gap > reach + WALKED_STEP and (gap > WALKED_CORNER or not any(
+                    shapely.distance(geometries[i], tip) <= reach
+                    for i in walked(line[last], points[first + last],
+                                    WALKED_ROUND * gap + WALKED_SLACK))):
+                return None
+            if drawn_at[node[road, end]] < 2:
+                continue  # a dead-end road: its sidewalk may end there too
+            i = int(line[last])
+            here = points[first + last]
+            here = geometries[i].interpolate(geometries[i].project(here))
+            for e in (0, 1):
+                stop = shapely.get_point(geometries[i], 0 if e == 0 else -1)
+                if degree[node[i, e]] < 2 and here.distance(stop) < gap + WALKED_STEP:
+                    link = carried_on(i, e, road)
+                    if link is None:
+                        return None
+                    links.append(link)
+                    break
+        return links
+
+    starts = np.cumsum(counts) - counts
+    links: dict[tuple[int, int], tuple] = {}
+    for road, first, count in zip(rows, starts, counts, strict=True):
+        left = side(int(road), first, count, 0)
+        right = None if left is None else side(int(road), first, count, 1)
+        if right is not None:
+            goes[road] = True
+            links.update({(i, j): (i, j, link, own) for i, j, link, own in left + right})
+    return goes, list(links.values())
+
+
 def _closing_roads(work: pd.DataFrame, node: np.ndarray, lengths: np.ndarray,
                    network: np.ndarray, walk: np.ndarray) -> np.ndarray:
     """The roads of the network between two crossings that end on them, on one street and no
@@ -2049,16 +2650,16 @@ def _settle(status: pd.DataFrame, work: pd.DataFrame, geometries: np.ndarray,
     """``status`` (:func:`_rules`) with the rules that look at the network: the roads in the middle
     of a junction (:func:`_junction_roads`) and the stubs (:func:`_with_stubs`) go.
 
-    With ``put_back``, the removed lines the network needs go back (:func:`_reconnect`,
-    :func:`_long_detours`): ``removed_by`` still says which rule took them, ``kept_by`` why they
-    are back, and ``drop`` is False."""
+    With ``put_back``, the removed lines the network needs go back (:func:`_reconnect`):
+    ``removed_by`` still says which rule took them, ``kept_by`` why they are back, and ``drop``
+    is False."""
     n = len(status)
     ends = _end_nodes(geometries) if ends is None else ends
     node = ends[0]
     lengths = np.array([g.length if g is not None else 0.0 for g in geometries])
     ruled, kept_by = _objects(status["removed_by"]), _objects(status["kept_by"])
     kept = np.array([v is not None for v in kept_by], dtype=bool)
-    usable, is_road = work["usable"].to_numpy(bool), work["is_road"].to_numpy(bool)
+    usable = work["usable"].to_numpy(bool)
     out_of = lambda by: np.array([v is not None for v in by], dtype=bool)  # noqa: E731
 
     back = np.zeros(n, dtype=bool)
@@ -2070,39 +2671,162 @@ def _settle(status: pd.DataFrame, work: pd.DataFrame, geometries: np.ndarray,
         ruled[junction] = "junction"
         removed_by = _with_stubs(work, lengths, ends, kept, ruled, back)
 
-    # What the network needs goes back: the lines that join a part cut off, the roads without
-    # which the way round is too long. A road that goes back can make a stub no stub, and a stub
-    # that stays can make a stretch one between two nodes of the network: repeated until nothing
-    # changes. Only what is in the network without the rules can be put back, and the connectors.
+    # What the network needs goes back: the lines that join a part cut off. A line that goes back
+    # can make a stub no stub: repeated until nothing changes. Only what is in the network without
+    # the rules can be put back, and the connectors.
     if put_back:
-        names, way = _objects(work["name"]), _objects(work["way"])
-        street = np.array([names[i] if names[i] is not None
-                           else ("way", way[i]) if way[i] is not None
-                           else ("row", i) for i in range(n)] + [None], dtype=object)[:-1]
         may_join = work["may_join"].to_numpy(bool)
         goes_back = work["goes_back"].to_numpy(bool)
         for _ in range(10):
             out_now = out_of(removed_by)
             network = ((usable | kept) & ~out_now) | back
             joins = _reconnect(geometries, network, may_join | (goes_back & out_now), lengths)
-            network |= joins
-            tunnel = np.array([v == "tunnel" for v in removed_by], dtype=bool)
-            round_ = _long_detours(node, lengths, network,
-                                   is_road & usable & out_now & ~tunnel & ~network, street)
-            if not (joins | round_).any():
+            if not joins.any():
                 break
-            back |= joins | round_
+            back |= joins
             kept_by[joins] = "reconnects"
-            kept_by[round_] = "long_detour"
             removed_by = _with_stubs(work, lengths, ends, kept, ruled, back)
     return status.assign(removed_by=removed_by, kept_by=kept_by, drop=out_of(removed_by) & ~back)
+
+
+# ── the tags as the rules read them ───────────────────────────────────────────
+def _with_written_sidewalk(features: gpd.GeoDataFrame) -> np.ndarray:
+    """True for a line whose tags put a sidewalk on it (``sidewalk=yes|both|left|right``)."""
+    return np.array(["attached" in sides for sides in _all_sides(features)], dtype=bool)
+
+
+def _tagged_cycleways(features: gpd.GeoDataFrame) -> np.ndarray:
+    """The plain cycleways with a sidewalk in their own tags and no walkway drawn beside them: they
+    stand for it. Returns a mask."""
+    lines = shapely.line_merge(np.asarray(_projected(features).geometry.values))
+    highway, foot, footway = (np.array(_tag(features, tag), dtype=object)
+                              for tag in ("highway", "foot", "footway"))
+    hybrid = _hybrid_mask(features)
+    out = ((highway == "cycleway") & ~hybrid & _with_written_sidewalk(features)
+           & ~np.isin(foot.astype(str), list(FOOT_NO_VALUES)))
+    if out.any():
+        walkway = ((np.isin(highway.astype(str), ["footway", "path", "pedestrian", "steps"]) | hybrid)
+                   & (foot != "no") & (footway != "crossing"))
+        out &= ~_doubled_cycleways(lines, out, walkway, _levels(features))
+    return out
+
+
+def _outer_cycleways(features: gpd.GeoDataFrame, reach: float) -> np.ndarray:
+    """The plain cycleways that are the outer side of a street: going out from the road there is the
+    cycleway, no walkway within ``reach`` on that side, and no other road. One tagged ``foot=no``
+    too, but not beside a road with a sidewalk in its tags. Returns a mask."""
+    lines = shapely.line_merge(np.asarray(_projected(features).geometry.values))
+    n, length, level = len(lines), shapely.length(lines), _levels(features)
+    out = np.zeros(n, dtype=bool)
+    highway, foot, footway, access = (np.array(_tag(features, tag), dtype=object).astype(str)
+                                      for tag in ("highway", "foot", "footway", "access"))
+    hybrid, paved = _hybrid_mask(features), _with_written_sidewalk(features)
+    bridge = np.array([b not in (None, "no") for b in _tag(features, "bridge")], dtype=bool)
+    valid = (shapely.get_type_id(lines) == 1) & (length > 0)
+    cycleways = np.flatnonzero(valid & (highway == "cycleway") & ~hybrid
+                               & ~np.isin(foot, ["private", "use_sidepath"]))
+    roads = np.flatnonzero(valid & np.isin(highway, list(OUTER_CYCLEWAY_ROADS)))
+    walkways = np.flatnonzero(
+        valid & (np.isin(highway, ["footway", "path", "pedestrian"]) | hybrid) & (foot != "no")
+        & (footway != "crossing") & ~np.isin(access, list(EXCLUDED_ACCESS_VALUES)))
+    if not len(cycleways) or not len(roads):
+        return out
+
+    def direction(rows: np.ndarray, at: np.ndarray) -> np.ndarray:
+        a = shapely.line_interpolate_point(lines[rows], np.maximum(at - 2.0, 0.0))
+        b = shapely.line_interpolate_point(lines[rows], np.minimum(at + 2.0, length[rows]))
+        v = shapely.get_coordinates(b) - shapely.get_coordinates(a)
+        return v / np.maximum(np.hypot(*v.T), 1e-9)[:, None]
+
+    def beside(points: np.ndarray, rows: np.ndarray, distance: np.ndarray | float
+               ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The lines of ``rows`` parallel to the cycleway at each point: point, line, and how far
+        along the line."""
+        p, k = shapely.STRtree(lines[rows]).query(points, predicate="dwithin", distance=distance)
+        k = rows[k]
+        at = shapely.line_locate_point(lines[k], points[p])
+        same = np.abs((heading[p] * direction(k, at)).sum(axis=1)) > 0.94
+        return p[same], k[same], at[same]
+
+    count = np.maximum(1, (length[cycleways] // OUTER_CYCLEWAY_STEP).astype(int))
+    of = np.repeat(np.arange(len(cycleways)), count)
+    number = np.arange(len(of)) - np.repeat(np.cumsum(count) - count, count)
+    own = cycleways[of]
+    at = (number + 0.5) / count[of] * length[own]
+    points, heading = shapely.line_interpolate_point(lines[own], at), direction(own, at)
+
+    # The road beside each point: the nearest one.
+    p, k, _ = beside(points, roads, reach)
+    fine = level[k] == level[own[p]]
+    p, k = p[fine], k[fine]
+    order = np.lexsort((k, shapely.distance(points[p], lines[k]), p))
+    p, first = np.unique(p[order], return_index=True)
+    road = np.full(len(points), -1)
+    road[p] = k[order][first]
+    # The sidewalk is there, on the road: a forbidden cycleway does not take its place.
+    road[(road >= 0) & (foot[own] == "no") & paved[road]] = -1
+    p = np.flatnonzero(road >= 0)
+    # No other road further out.
+    here = shapely.get_coordinates(points[p])
+    away = here - shapely.get_coordinates(shapely.line_interpolate_point(
+        lines[road[p]], shapely.line_locate_point(lines[road[p]], points[p])))
+    away /= np.maximum(np.hypot(*away.T), 1e-9)[:, None]
+    outwards = shapely.linestrings(np.stack([here + 0.5 * away, here + reach * away], axis=1))
+    beyond = np.unique(shapely.STRtree(lines[roads]).query(outwards, predicate="intersects")[0])
+    p = np.delete(p, beyond)
+    # No walkway on that side: from a bridge, one on another bridge counts wherever it is.
+    if len(walkways) and len(p):
+        q, k, along = beside(points, walkways, np.where(bridge[own], 2 * reach, reach))
+        mine = np.isin(q, p)
+        q, k, along = q[mine], k[mine], along[mine]
+        far = shapely.distance(points[q], lines[k])
+        counts = (far <= reach) | bridge[k]
+        # The cycleway itself, open to walkers beyond its end, is no line beside it.
+        counts &= (foot[own[q]] != "no") | ((along > 0.5) & (along < length[k] - 0.5))
+        link = shapely.shortest_line(points[q], lines[k])
+        counts &= (bridge[own[q]] & bridge[k]) | ~shapely.crosses(link, lines[road[q]])
+        p = np.setdiff1d(p, q[counts])
+    share = np.bincount(of[p], minlength=len(cycleways)) / count
+    out[cycleways[share >= OUTER_CYCLEWAY_SHARE]] = True
+    return out
+
+
+def _as_judged(features: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, dict]:
+    """``features`` with the tags as the rules read them (``docs/osm_manual.md``, sections 3.2 and
+    8): without the ``access`` that says nothing of walkers (:data:`ACCESS_UNREAD_HIGHWAYS`), and
+    with the plain cycleways that stand for a sidewalk open to them. The marks say which they are:
+    ``tagged_cycleway`` (:func:`_tagged_cycleways`), ``outer_cycleway`` (:func:`_outer_cycleways`)
+    and, for the ones of these tagged ``foot=no``, ``forbidden``. And the distances of the city
+    (:func:`sidewalk_limits`), read before a cycleway is taken for a sidewalk."""
+    out = features.copy()
+    for tag in ("access", "foot"):
+        out[tag] = out[tag].astype(object) if tag in out else None
+    highway = np.array(_tag(features, "highway"), dtype=object).astype(str)
+    access = np.array(_tag(features, "access"), dtype=object).astype(str)
+    unread = np.isin(highway, list(ACCESS_UNREAD_HIGHWAYS)) & np.isin(
+        access, list(EXCLUDED_ACCESS_VALUES))
+    out["access"] = np.where(unread, None, out["access"].to_numpy(object))
+    if "tagged_cycleway" not in out:
+        out["tagged_cycleway"] = _tagged_cycleways(out)
+    foot = out["foot"].to_numpy(object, copy=True)
+    foot[out["tagged_cycleway"].to_numpy(bool)] = "designated"
+    out["foot"] = foot
+    limits = sidewalk_limits(out)
+    outer = _outer_cycleways(out, limits["walked"])
+    out["outer_cycleway"] = outer
+    out["forbidden"] = outer & np.array([f == "no" for f in _tag(out, "foot")], dtype=bool)
+    foot = foot.copy()
+    foot[outer] = "designated"
+    out["foot"] = foot
+    return out, limits
 
 
 def _status(features: gpd.GeoDataFrame, *args: Any, put_back: bool = True,
             **rules: Any) -> tuple[pd.DataFrame, np.ndarray, dict]:
     """The status of every row of ``features`` (:func:`_rules`, then :func:`_settle`), its
     projected geometries, and what was read from the city."""
-    status, work, geometries, read = _rules(features, *args, **rules)
+    features, limits = _as_judged(features)
+    status, work, geometries, read = _rules(features, *args, limits=limits, **rules)
     return _settle(status, work, geometries, put_back), geometries, read
 
 
@@ -2362,11 +3086,8 @@ def _detours(features, lengths, drop) -> int:
         if a not in graph or b not in graph:
             continue
         limit = max(DETOUR_RATIO * lengths[i], lengths[i] + DETOUR_SLACK)
-        try:
-            if nx.dijkstra_path_length(graph, a, b, weight="length") > limit:
-                detoured += 1
-        except nx.NetworkXNoPath:
-            detoured += 1
+        near = nx.single_source_dijkstra_path_length(graph, a, cutoff=limit, weight="length")
+        detoured += b not in near
     return detoured
 
 
@@ -2538,6 +3259,8 @@ def _cut_in(status: gpd.GeoDataFrame, geometries: np.ndarray, links: list[tuple]
     Returns the table (the rows as they were, then the other pieces of the lines cut, then the
     links), the row of ``status`` each row comes from, and which rows are links."""
     original = np.asarray(status.geometry.values)
+    projected = _projected(status.iloc[:0] if status.crs is None or status.crs.is_projected
+                           else status).crs
     cuts: dict[int, list[tuple]] = defaultdict(list)
 
     def contact(row: int, point) -> tuple[float, float]:
@@ -2567,7 +3290,11 @@ def _cut_in(status: gpd.GeoDataFrame, geometries: np.ndarray, links: list[tuple]
         a = contact(i, shapely.Point(link.coords[0]))
         b = contact(j, shapely.Point(link.coords[-1]))
         if a != b:
-            added.append((area, shapely.LineString([a, b])))
+            inner = [tuple(c) for c in shapely.get_coordinates(link)[1:-1]]
+            if inner and projected != status.crs:
+                bends = gpd.GeoSeries(gpd.points_from_xy(*zip(*inner, strict=True)), crs=projected)
+                inner = [(p.x, p.y) for p in bends.to_crs(status.crs)]
+            added.append((area, shapely.LineString([a, *inner, b])))
     geometry = original.copy()
     rest_rows, rest = [], []
     for row, at in cuts.items():
@@ -2600,38 +3327,89 @@ def _cut_in(status: gpd.GeoDataFrame, geometries: np.ndarray, links: list[tuple]
             np.r_[np.zeros(len(status), dtype=bool), new])
 
 
-def _finish_crossings(lines: gpd.GeoDataFrame, status: pd.DataFrame, work: pd.DataFrame,
-                      geometries: np.ndarray, max_length: float
-                      ) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, gpd.GeoDataFrame,
-                                 np.ndarray, np.ndarray]:
-    """The crossings drawn only up to a carriageway carried on to the pedestrian line in front
-    (:func:`_unfinished_crossings`), in the network the rules leave. A link is a
-    ``footway=crossing`` with the element and id of its crossing and ``kept_by="crossing_link"``.
-
-    Returns ``status``, ``work``, the projected geometries and ``lines`` with the lines cut and the
-    links added, the row of the old ``lines`` each row comes from, and which rows are links."""
+def _network_so_far(status: pd.DataFrame, work: pd.DataFrame,
+                    geometries: np.ndarray) -> tuple[tuple, np.ndarray]:
+    """The nodes of the lines (:func:`_end_nodes`) and the network the rules leave (a mask), stubs
+    out."""
     ends = _end_nodes(geometries)
     kept = status["kept_by"].notna().to_numpy()
     lengths = np.array([g.length if g is not None else 0.0 for g in geometries])
     removed = _with_stubs(work, lengths, ends, kept, _objects(status["removed_by"]),
                           np.zeros(len(status), dtype=bool))
-    network = ((work["usable"].to_numpy(bool) | kept)
-               & np.array([v is None for v in removed], dtype=bool))
-    links = _unfinished_crossings(work, geometries, ends[0], network, max_length)
+    return ends, ((work["usable"].to_numpy(bool) | kept)
+                  & np.array([v is None for v in removed], dtype=bool))
+
+
+def _with_links(lines: gpd.GeoDataFrame, status: pd.DataFrame, work: pd.DataFrame,
+                geometries: np.ndarray, links: list[tuple], footway: str, kept_by: str
+                ) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, gpd.GeoDataFrame,
+                           np.ndarray, np.ndarray]:
+    """The tables with ``links`` (:func:`_cut_in`) added, each a ``footway=<footway>`` with the
+    element and id of the line it carries on and ``kept_by`` as given.
+
+    Returns ``status``, ``work``, the projected geometries and ``lines`` with the lines cut and the
+    links added, the row of the old ``lines`` each row comes from, and which rows are links."""
     if not links:
         return (status, work, geometries, lines, np.arange(len(lines)),
                 np.zeros(len(lines), dtype=bool))
     lines, source, new = _cut_in(lines, geometries, links,
-                                 {"highway": "footway", "footway": "crossing"})
+                                 {"highway": "footway", "footway": footway})
     status, work = (table.iloc[source].reset_index(drop=True) for table in (status, work))
     status.loc[new, "removed_by"] = None
-    status.loc[new, "kept_by"] = "crossing_link"
+    status.loc[new, "kept_by"] = kept_by
     status.loc[new, "drop"] = False
     work.loc[new, "usable"] = True
-    for column in ("may_join", "goes_back", "place"):
+    for column in ("may_join", "goes_back", "place", "outer_cycleway",
+                   "by_outer_cycleway"):
         work.loc[new, column] = False
     return (status, work, shapely.line_merge(np.asarray(_projected(lines).geometry.values)),
             lines, source, new)
+
+
+def _finish_crossings(lines: gpd.GeoDataFrame, status: pd.DataFrame, work: pd.DataFrame,
+                      geometries: np.ndarray, max_length: float) -> tuple:
+    """The crossings drawn only up to a carriageway carried on to the pedestrian line in front
+    (:func:`_unfinished_crossings`), in the network the rules leave: ``footway=crossing``,
+    ``kept_by="crossing_link"``. Returns what :func:`_with_links` does."""
+    ends, network = _network_so_far(status, work, geometries)
+    links = _unfinished_crossings(work, geometries, ends[0], network, max_length)
+    return _with_links(lines, status, work, geometries, links, "crossing", "crossing_link")
+
+
+def _fill_sidewalks(lines: gpd.GeoDataFrame, status: pd.DataFrame, work: pd.DataFrame,
+                    geometries: np.ndarray, buildings: gpd.GeoDataFrame, read: dict) -> tuple:
+    """The drawn sidewalks that stop short carried on along their road
+    (:func:`_missing_sidewalks`), in the network the rules leave: ``footway=sidewalk``,
+    ``kept_by="sidewalk_fill"``. Returns what :func:`_with_links` does."""
+    ends, network = _network_so_far(status, work, geometries)
+    standing = _building_polygons(buildings, _projected(lines).crs)
+    links = _missing_sidewalks(lines, status, work, geometries, ends, network, standing,
+                               read["sidewalk_limits"]["attached"], read["street_width"]["value"])
+    return _with_links(lines, status, work, geometries, links, "sidewalk", "sidewalk_fill")
+
+
+def _walk_both_sides(lines: gpd.GeoDataFrame, status: pd.DataFrame, work: pd.DataFrame,
+                     geometries: np.ndarray, buildings: gpd.GeoDataFrame, read: dict) -> tuple:
+    """The roads walked on both sides (:func:`_walked_sides`), in the network the rules leave, out
+    (``removed_by="walked_sides"``), and the sidewalks that stop short beside them carried on:
+    ``footway=sidewalk``, ``kept_by="sidewalk_link"``. Returns what :func:`_with_links` does."""
+    ends, network = _network_so_far(status, work, geometries)
+    candidates = (status["kept_by"].isna() & status["removed_by"].isna()
+                  & ~status["turns_back"].astype(bool)).to_numpy()
+    projected = _projected(lines)
+    limits = read["sidewalk_limits"]
+    goes, links = _walked_sides(work, geometries, _levels(lines), ends, network, candidates,
+                                _building_polygons(buildings, projected.crs), limits["walked"],
+                                limits["attached"], _area_surfaces(lines, geometries))
+    removed_by = _objects(status["removed_by"])
+    removed_by[goes] = "walked_sides"
+    # What is left of a street between two pieces of it that went, now that more went.
+    roads = _Roads(projected, None)
+    roads.key = _objects(status["street"])[roads.rows]
+    _between_removed(roads, removed_by, status["kept_by"].notna().to_numpy())
+    status = status.assign(removed_by=removed_by,
+                           drop=np.array([v is not None for v in removed_by], dtype=bool))
+    return _with_links(lines, status, work, geometries, links, "sidewalk", "sidewalk_link")
 
 
 def _line_class_labels(features: gpd.GeoDataFrame) -> np.ndarray:
@@ -2639,7 +3417,8 @@ def _line_class_labels(features: gpd.GeoDataFrame) -> np.ndarray:
     cycleway = np.array([(_first_token(h) or "") == "cycleway" for h in features["highway"]],
                         dtype=bool)
     label = np.full(len(features), "road", dtype=object)
-    label[classes["walkway"]] = "walkway"
+    label[classes["walkway"]] = "other"
+    label[[_first_token(h) in WALKWAY_HIGHWAYS for h in features["highway"]]] = "walkway"
     label[classes["sidewalk_line"]] = "sidewalk_line"
     label[classes["sidewalk_line"] & cycleway] = "hybrid_cycleway"
     label[classes["plain_cycleway"]] = "plain_cycleway"
@@ -2655,12 +3434,24 @@ def pedestrian_osm_status(
     unevidenced_major: str = "keep",
     unevidenced_tertiary: str = "keep",
     square_name_patterns: Iterable[str] = SQUARE_NAME_PATTERNS,
+    fill_sidewalks: bool = False,
+    crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None,
+    area: Any = None,
 ) -> gpd.GeoDataFrame:
-    """Every OSM highway line, cut at junctions, with what the rules and the filter make of it.
+    """Every OSM highway line, cut where it meets others, with what the rules and the filter make
+    of it, and the links that are added.
 
     ``buildings`` are the OSM buildings of the same area
     (:func:`walkscape.from_osm._osm.buildings_from_osm`); the rules need them to tell the street
     from the road behind the houses.
+
+    ``crossings`` are the crossings OSM marks as points
+    (:func:`walkscape.from_osm._osm.crossings_from_osm`): they say where people cross where no line
+    is drawn. Without them the usual distance of the city from a junction is used.
+
+    ``area`` is the area the lines were asked for: a polygon in the CRS of ``highways_gdf``, or a
+    GeoSeries or GeoDataFrame. Outside it a line may go on in what was not downloaded, so nothing
+    there is a dead end. By default, the ground the lines cover less a margin.
 
     In order (``docs/osm_manual.md``):
 
@@ -2672,7 +3463,15 @@ def pedestrian_osm_status(
        (:func:`_finish_crossings`), then the middle of the junctions goes;
     3. the pedestrian filter (:func:`walkscape.from_osm._osm.pedestrian_status`) says what is walkable;
     4. the outlines of pedestrian areas that lead nowhere go (:func:`_loose_outlines`), and an
-       area cut off from the network is linked to the line beside it (:func:`_link_areas`).
+       area cut off from the network is linked to the line beside it (:func:`_link_areas`);
+    5. the lines are cut where they touch, and the network is cleaned a step at a time: lines drawn
+       twice, roads that lead only to motor traffic, roundabouts, what is left in the junctions,
+       links between what is loose (`walkscape.from_osm._cleaning`).
+
+    With ``fill_sidewalks``, off by default, a drawn sidewalk that stops short is carried on along
+    a residential road whose own tags say there is a sidewalk on that side
+    (:func:`_missing_sidewalks`), after the crossings of step 2: the lines added have
+    ``kept_by="sidewalk_fill"``. They are deduced, not in OSM.
 
     With ``sidewalk_policy="centrelines"`` there are no rules and the filter drops the
     ``footway=sidewalk`` ways instead: one line per street, the road centreline.
@@ -2690,12 +3489,24 @@ def pedestrian_osm_status(
     if sidewalk_policy not in SIDEWALK_POLICIES:
         raise ValueError(f"sidewalk_policy must be one of {SIDEWALK_POLICIES}, "
                          f"not {sidewalk_policy!r}")
-    lines = split_at_junctions(_with_area_rings(highways_gdf))
+    if fill_sidewalks and sidewalk_policy != "sidewalks":
+        raise ValueError('fill_sidewalks needs sidewalk_policy="sidewalks"')
+    lines = _with_area_rings(highways_gdf)
+    if sidewalk_policy == "sidewalks" and not lines.empty:
+        lines["tagged_cycleway"] = _tagged_cycleways(lines)
+    lines = split_at_junctions(lines)
     if lines.empty:
         lines["ped"] = pd.Series(dtype=object)
         lines["in_network"] = pd.Series(dtype=bool)
         lines.attrs["sidewalk_report"] = {}
         return lines
+    if sidewalk_policy == "sidewalks":
+        # The rules read some tags in their own way: the ones of OSM go back at the end. Cut again,
+        # where a way meets itself.
+        as_drawn = {tag: f"{tag} in OSM" for tag in ("access", "foot") if tag in lines}
+        lines = lines.assign(**{own: lines[tag] for tag, own in as_drawn.items()})
+        lines, limits = _as_judged(lines)
+        lines = split_at_junctions(lines)
     ped = pedestrian_status(lines, drop_sidewalks=sidewalk_policy == "centrelines")
     walkable = ped.notna().to_numpy()
     out = lines.copy()
@@ -2719,12 +3530,19 @@ def pedestrian_osm_status(
         status, work, geometries, read = _rules(
             lines, buildings, carriageways, offset, unevidenced_major, unevidenced_tertiary,
             square_name_patterns, evidence=walkable,
-            connectors=(plain_service | private_alley) & ~foot_no)
-        status, work, geometries, lines, source, new = _finish_crossings(
-            lines, status, work, geometries, read["sidewalk_limits"]["attached"])
-        if new.any():
-            ped = ped.iloc[source].reset_index(drop=True)
-            ped[new] = PED_NO_EVIDENCE
+            connectors=(plain_service | private_alley) & ~foot_no, limits=limits)
+        added_any = False
+        steps = [lambda *t: _finish_crossings(*t, read["sidewalk_limits"]["attached"])]
+        if fill_sidewalks:
+            steps.append(lambda *t: _fill_sidewalks(*t, buildings, read))
+        steps.append(lambda *t: _walk_both_sides(*t, buildings, read))
+        for step in steps:
+            status, work, geometries, lines, source, new = step(lines, status, work, geometries)
+            if new.any():
+                added_any = True
+                ped = ped.iloc[source].reset_index(drop=True)
+                ped[new] = PED_NO_EVIDENCE
+        if added_any:
             walkable = ped.notna().to_numpy()
             out = lines.copy()
             out["ped"] = ped
@@ -2742,15 +3560,25 @@ def pedestrian_osm_status(
             table.loc[loose, "removed_by"] = "detached_outline"
             table.loc[loose, "drop"] = True
         out.loc[loose, "in_network"] = False
-        report = _report(lines, status, geometries, read, scope=walkable)
+        out["walkable"] = walkable
+        for mark in ("outer_cycleway", "by_outer_cycleway"):
+            out[mark] = work[mark].to_numpy()
         out, _ = _link_areas(out, geometries, read["sidewalk_limits"]["attached"])
-        added = (out["kept_by"] == "area_link").to_numpy()
-        report["kept_by"]["area_link"] = {
-            "edges": int(added.sum()),
-            "km": round(float(_projected(out[added]).geometry.length.sum()) / 1000, 2)
-            if added.any() else 0.0}
+        from ._cleaning import finish  # it needs this module
+        out, geometries = finish(out, buildings, read["sidewalk_limits"]["walked"], crossings, area)
+        link = np.isin(out["kept_by"].to_numpy(object).astype(str), LINKS)
+        walkable = out["walkable"].fillna(False).to_numpy(dtype=bool) | link
+        lengths = shapely.length(geometries)
+        report = _report(out, out, geometries, read, scope=walkable)
+        for tag in ("access", "foot"):
+            if tag in as_drawn:
+                out[tag] = out[as_drawn[tag]]
+            else:
+                out = out.drop(columns=tag)
+        out = out.drop(columns=[*as_drawn.values(), "walkable", "by_outer_cycleway", "forbidden",
+                                "tagged_cycleway", "outer_cycleway"])
     left_out = ~walkable
-    highway = np.array([_first_token(h) or "" for h in lines["highway"]], dtype=object)
+    highway = np.array([_first_token(h) or "" for h in out["highway"]], dtype=object)
     report["filtered_out"] = {"edges": int(left_out.sum()), "km": km(left_out)}
     report["filtered_out_by_highway"] = (pd.Series(lengths[left_out] / 1000)
                                          .groupby(highway[left_out]).sum()
@@ -2769,7 +3597,7 @@ def pedestrian_osm_features(
     """The lines of the pedestrian network (:func:`pedestrian_osm_status`), with their tags,
     ``ped``, ``removed_by`` and ``kept_by``. ``rules`` go to :func:`pedestrian_osm_status`
     (``carriageways``, ``offset``, ``unevidenced_major``, ``unevidenced_tertiary``,
-    ``square_name_patterns``)."""
+    ``square_name_patterns``, ``fill_sidewalks``, ``crossings``, ``area``)."""
     status = pedestrian_osm_status(highways_gdf, buildings, sidewalk_policy, **rules)
     drop = (set(_STATUS_COLUMNS) - {"removed_by", "kept_by"}) | {"line_class", "in_network",
                                                                  "area_ring"}
@@ -2810,8 +3638,9 @@ def pedestrian_network_from_osm(
     sidewalk_policy: str = "sidewalks",
     **rules: Any,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """Download every OSM highway and building of an area
-    (:func:`walkscape.from_osm._osm.highways_from_osm`, ``buildings_from_osm``) and build its
+    """Download every OSM highway, building and marked crossing of an area
+    (:func:`walkscape.from_osm._osm.highways_from_osm`, ``buildings_from_osm``,
+    ``crossings_from_osm``) and build its
     pedestrian network (:func:`pedestrian_network_from_osm_features`).
 
     ``download_method`` is ``"OSMplace"`` (``query`` a place name), ``"distance_from_address"``,
@@ -2820,6 +3649,10 @@ def pedestrian_network_from_osm(
     """
     highways = highways_from_osm(query, download_method, distance, crs)
     buildings = buildings_from_osm(query, download_method, distance, crs)
+    if sidewalk_policy == "sidewalks":
+        rules.setdefault("crossings", crossings_from_osm(query, download_method, distance, crs))
+        if download_method == "polygon":
+            rules.setdefault("area", gpd.GeoSeries([query], crs=4326))
     if buildings.empty and not highways.empty:
         # cityImage gives an empty answer when Overpass fails.
         raise ValueError("no buildings downloaded: Overpass may have failed. If the area has "

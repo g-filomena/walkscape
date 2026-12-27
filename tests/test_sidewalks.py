@@ -204,7 +204,9 @@ def test_a_plain_cycleway_leaves_the_network():
 @pytest.mark.parametrize(("tags", "counts"), [
     ({"highway": "cycleway", "foot": "designated"}, True),
     ({"highway": "cycleway", "foot": "yes"}, True),
-    ({"highway": "cycleway"}, False),
+    # The outer side of the street, with nothing else drawn there: better than the carriageway.
+    ({"highway": "cycleway"}, True),
+    ({"highway": "cycleway", "foot": "use_sidepath"}, False),
     ({"highway": "steps"}, False),
     ({"highway": "track"}, True),
 ])
@@ -674,11 +676,12 @@ def _parking_corso(footway_outside: bool):
 
 
 def test_a_parking_aisle_side_road_stays_unless_a_walkway_is_drawn_along_it():
-    # Corso Unione Sovietica 673079913 stays; Corso Agnelli 733303076 has a footway beside it.
+    # Corso Unione Sovietica 673079913 stays; Corso Agnelli 733303076 has a footway beside it. But
+    # car parks on the two sides of a road do not make it the middle of a street.
     from walkscape.from_osm.sidewalks import pedestrian_osm_status
 
     status = pedestrian_osm_status(_parking_corso(False), NO_BUILDINGS, offset=45.0)
-    assert status.loc[0, "removed_by"] == "main_carriageway"
+    assert pd.isna(status.loc[0, "removed_by"]) and status.loc[0, "in_network"]
     assert list(status["kept_by"][1:3]) == ["side_road_parking"] * 2
     assert status["in_network"][1:3].all()
     status = pedestrian_osm_status(_parking_corso(True), NO_BUILDINGS, offset=45.0)
@@ -978,8 +981,9 @@ def test_a_stub_longer_than_the_limit_stays():
     assert pd.isna(status.loc[6, "removed_by"])
 
 
-def test_an_untyped_service_road_is_a_side_road_and_stays():
-    # Via Livorno 122914364: a service road with no type and no access as a controviale.
+def test_an_untyped_service_road_beside_a_street_stays_and_so_does_the_street():
+    # Via Livorno 122914364: a service road with no type and no access as a controviale. It is one
+    # for itself, not for the road in the middle.
     from walkscape.from_osm.sidewalks import pedestrian_osm_status
 
     features = _lines([
@@ -988,7 +992,7 @@ def test_an_untyped_service_road_is_a_side_road_and_stays():
         ({"highway": "service", "name": "Corso U"}, [(300, -12), (0, -12)]),
     ])
     status = pedestrian_osm_status(features, NO_BUILDINGS, offset=45.0)
-    assert status.loc[0, "removed_by"] == "main_carriageway"
+    assert pd.isna(status.loc[0, "removed_by"]) and status.loc[0, "in_network"]
     assert list(status["kept_by"][1:3]) == ["side_road_service"] * 2
     assert status["in_network"][1:3].all()
 
@@ -1155,10 +1159,10 @@ def test_a_street_cut_by_another_goes_across_the_junction_with_it(half, removed)
     assert _removed_by(status, 4) == ["tagged", removed, removed, "tagged"]
 
 
-@pytest.mark.parametrize(("way_round", "back"), [(20.0, False), (300.0, True)])
-def test_a_road_goes_back_where_the_way_round_is_too_long(way_round, back):
-    # Corso Vigevano 133266938: 61 m, and 635 m round without it.
-    from walkscape.from_osm.sidewalks import pedestrian_osm_status
+@pytest.mark.parametrize("way_round", [20.0, 300.0])
+def test_a_road_stays_out_however_long_the_way_round(way_round):
+    # Corso Vigevano 133266938: 61 m, and 635 m round without it. Its sidewalk is drawn.
+    from walkscape.from_osm.sidewalks import KEPT_BY, pedestrian_osm_status
 
     street = {"highway": "residential", "name": "Via X", "sidewalk": "no"}
     status = pedestrian_osm_status(_lines([
@@ -1167,19 +1171,8 @@ def test_a_road_goes_back_where_the_way_round_is_too_long(way_round, back):
         (street, [(0, 0), (0, -way_round), (60, -way_round), (60, 0)]),
     ]), NO_BUILDINGS, offset=45.0)
     assert status.loc[0, "removed_by"] == "tagged"
-    assert bool(status.loc[0, "in_network"]) is back
-    assert (status.loc[0, "kept_by"] == "long_detour") is back
-    assert bool(status.loc[0, "drop"]) is (not back)
-
-
-def test_of_two_parallel_stretches_only_one_goes_back():
-    from walkscape.from_osm.sidewalks import _long_detours
-
-    # Nodes 0 and 1, 100 m apart, joined by two removed roads and by a way round of 400 m.
-    node, length = np.array([[0, 1], [0, 1], [0, 1]]), np.array([110.0, 100.0, 400.0])
-    network = np.array([False, False, True])
-    street = np.array(["a", "b", "c"], dtype=object)
-    assert list(_long_detours(node, length, network, ~network, street)) == [False, True, False]
+    assert not status.loc[0, "in_network"] and status.loc[0, "drop"]
+    assert "long_detour" not in KEPT_BY and status["kept_by"].isna().all()
 
 
 @pytest.mark.parametrize(("walkway", "stays"), [
@@ -1218,7 +1211,7 @@ def test_a_plain_cycleway_joins_two_parts_only_if_the_filter_finds_it_walkable(t
         ({"highway": "residential", "name": "Via Y"}, [(130, 0), (230, 0)]),
     ]), NO_BUILDINGS, offset=45.0)
     assert bool(status.loc[1, "in_network"]) is joins
-    assert (status.loc[1, "kept_by"] == "reconnects") is joins
+    assert (status.loc[1, "kept_by"] == "tagged_cycleway") is joins
 
 
 def _square_ring(x0, y0, side):
@@ -1264,7 +1257,8 @@ def test_the_edge_of_a_hole_in_an_area_goes_unless_something_reaches_it():
         [outer[:4] + [(100, 38)] + outer[4:], hole[:4] + [(120, 38)] + hole[4:]])
     status = pedestrian_osm_status(piazza, NO_BUILDINGS, offset=45.0)
     inner = status[status["area_ring"] == "inner"]
-    assert len(inner) and inner["in_network"].all()
+    # But for the piece of no length between the two vertices in one place.
+    assert len(inner) and inner["in_network"][inner.length > 0].all()
 
 
 def test_an_area_on_another_level_goes_unless_something_reaches_it():
@@ -1394,10 +1388,10 @@ def test_a_crossing_does_not_reach_further_than_the_sidewalks_of_the_city_stand(
 
 
 def _ring(middle: dict, half: float = 10.0, side_street: bool = True):
-    """A road (y = 0) between two paths (no sidewalks of it) with a crossing on it at each
+    """A road (y = 0) between two paths too far to be walked for it, with a crossing on it at each
     x = ± ``half``; the tags of its middle are ``middle``, and a side street may leave it there."""
     road = {"highway": "residential", "sidewalk": "both"}
-    out = max(8.0, half - 2)
+    out = max(14.0, half - 2)
     crossing = {"highway": "footway", "footway": "crossing"}
     rows = [
         ({"highway": "path"}, [(-90, out), (-half, out), (half, out), (90, out)]),
@@ -1512,3 +1506,187 @@ def test_a_download_without_buildings_stops(monkeypatch):
     monkeypatch.setattr(sidewalks, "buildings_from_osm", lambda *a, **k: NO_BUILDINGS)
     with pytest.raises(ValueError, match="no buildings"):
         sidewalks.pedestrian_network_from_osm("Torino, Italy")
+
+
+# ── fill_sidewalks (2026-12-24) ───────────────────────────────
+def _short_sidewalk(road=None, sidewalk=((0, 6), (60, 6)), more=(), buildings=NO_BUILDINGS,
+                    fill=True, crs=None):
+    """A residential street along x with its sidewalk drawn for the first 60 m only, and the street
+    it ends on (x = 200)."""
+    from walkscape.from_osm.sidewalks import pedestrian_osm_status
+
+    street = {"highway": "residential", "name": "Via A", "sidewalk": "both", **(road or {})}
+    rows = [(street, [(0, 0), (200, 0)]),
+            ({"highway": "footway", "footway": "sidewalk", "id": 5}, list(sidewalk)),
+            ({"highway": "residential", "name": "Via B"}, [(200, -80), (200, 0), (200, 80)]),
+            *more]
+    features = gpd.GeoDataFrame(pd.DataFrame([tags for tags, _ in rows]),
+                                geometry=[LineString(xy) for _, xy in rows], crs=PROJECTED)
+    if crs:
+        features, buildings = features.to_crs(crs), buildings.to_crs(crs)
+    return pedestrian_osm_status(features, buildings, offset=45.0, fill_sidewalks=fill)
+
+
+def _fills(status):
+    return status[status["kept_by"] == "sidewalk_fill"]
+
+
+def test_a_sidewalk_that_stops_short_is_carried_on_to_the_street_at_the_corner():
+    status = _short_sidewalk()
+    fill = _fills(status)
+    assert [g.wkt for g in fill.geometry] == ["LINESTRING (60 6, 200 6)"]
+    assert fill["highway"].eq("footway").all() and fill["footway"].eq("sidewalk").all()
+    assert fill["id"].eq(5).all() and fill["in_network"].all()
+    assert fill["ped"].eq("noEvidence").all()
+    # The street it reaches is cut there, so that the two are joined.
+    ends = {p for g in status.loc[status["name"] == "Via B"].geometry for p in g.coords}
+    assert (200.0, 6.0) in ends
+    assert status.attrs["sidewalk_report"]["kept_by"]["sidewalk_fill"] == {"edges": 1, "km": 0.1}
+
+
+def test_no_sidewalk_is_carried_on_unless_asked():
+    assert _fills(_short_sidewalk(fill=False)).empty
+
+
+def test_fill_sidewalks_needs_the_sidewalk_policy():
+    from walkscape.from_osm.sidewalks import pedestrian_osm_status
+
+    with pytest.raises(ValueError, match="fill_sidewalks"):
+        pedestrian_osm_status(_lines([({"highway": "footway"}, [(0, 0), (9, 0)])]), NO_BUILDINGS,
+                              sidewalk_policy="centrelines", fill_sidewalks=True)
+
+
+@pytest.mark.parametrize(("road", "filled"), [
+    ({"sidewalk": "left"}, True),             # y = 6 is the left of a road drawn eastwards
+    ({"sidewalk": "right"}, False),
+    ({"sidewalk": "no"}, False),
+    ({"sidewalk": None}, False),              # no tag: nothing is guessed
+    ({"sidewalk": None, "sidewalk:left": "separate"}, True),
+    ({"highway": "tertiary"}, False),
+    ({"name": "Piazza A"}, False),
+])
+def test_a_sidewalk_is_carried_on_only_where_a_residential_road_has_the_tag(road, filled):
+    assert (not _fills(_short_sidewalk(road)).empty) is filled
+
+
+@pytest.mark.parametrize(("first", "then", "filled"), [
+    ("both", "both", True), (None, "left", True), ("both", "no", False), ("both", None, False),
+])
+@pytest.mark.parametrize("ends_at", [60, 40])
+def test_the_road_may_be_cut_where_the_sidewalk_stops(first, then, filled, ends_at):
+    # What counts is the tag of the pieces it is carried along, not of the one it is drawn beside.
+    from walkscape.from_osm.sidewalks import pedestrian_osm_status
+
+    road = {"highway": "residential", "name": "Via A"}
+    status = pedestrian_osm_status(_lines([
+        ({**road, "sidewalk": first}, [(0, 0), (60, 0)]),
+        ({**road, "sidewalk": then}, [(60, 0), (200, 0)]),
+        ({"highway": "footway", "footway": "sidewalk"}, [(0, 6), (ends_at, 6)]),
+        ({"highway": "residential", "name": "Via B"}, [(200, -80), (200, 0), (200, 80)]),
+    ]), NO_BUILDINGS, offset=45.0, fill_sidewalks=True)
+    fill = _fills(status)
+    if ends_at < 60 and first is None:
+        filled = False
+    assert (not fill.empty) is filled
+    if filled:
+        assert fill.length.sum() == pytest.approx(200 - ends_at, abs=0.1)
+
+
+@pytest.mark.parametrize("ends_at", [60, 100])
+@pytest.mark.parametrize("foot", ["no", None])
+def test_a_sidewalk_is_not_carried_across_a_road_left_out(ends_at, foot):
+    # Via Musinè: the sidewalk ended on a carriageway the network had left out, and was carried to
+    # the other side of it.
+    from walkscape.from_osm.sidewalks import pedestrian_osm_status
+
+    road = {"highway": "residential", "name": "Via A", "sidewalk": "both"}
+    status = pedestrian_osm_status(_lines([
+        (road, [(0, 0), (100, 0)]), (road, [(100, 0), (200, 0)]),
+        ({"highway": "footway", "footway": "sidewalk"}, [(0, 6), (ends_at, 6)]),
+        ({"highway": "secondary", "name": "Via C", "foot": foot},
+         [(100, -80), (100, 0), (100, 80)]),
+        ({"highway": "residential", "name": "Via B"}, [(200, -80), (200, 0), (200, 80)]),
+    ]), NO_BUILDINGS, offset=45.0, fill_sidewalks=True)
+    fill = _fills(status)
+    if foot == "no" or ends_at == 100:
+        assert fill.empty
+    else:
+        assert [g.wkt for g in fill.geometry] == ["LINESTRING (60 6, 100 6)"]
+
+
+def test_the_side_is_read_along_the_road_however_it_is_drawn():
+    # The road drawn westwards: y = 6 is its right.
+    from walkscape.from_osm.sidewalks import pedestrian_osm_status
+
+    for tag, filled in (("right", True), ("left", False)):
+        status = pedestrian_osm_status(_lines([
+            ({"highway": "residential", "name": "Via A", "sidewalk": tag}, [(200, 0), (0, 0)]),
+            ({"highway": "footway", "footway": "sidewalk"}, [(0, 6), (60, 6)]),
+            ({"highway": "residential", "name": "Via B"}, [(200, -80), (200, 0), (200, 80)]),
+        ]), NO_BUILDINGS, offset=45.0, fill_sidewalks=True)
+        assert (not _fills(status).empty) is filled
+
+
+def test_a_gap_between_two_pieces_of_sidewalk_is_filled_once():
+    other = ({"highway": "footway", "footway": "sidewalk", "id": 6}, [(120, 6.5), (199, 6.5)])
+    fill = _fills(_short_sidewalk(more=[other]))
+    fill = fill[fill.length > 5]
+    assert len(fill) == 1 and fill.length.iloc[0] == pytest.approx(60, abs=1)
+    assert fill.geometry.iloc[0].bounds[2] == pytest.approx(120, abs=0.1)
+
+
+@pytest.mark.parametrize(("house", "filled"), [((100, 4, 120, 30), False),
+                                               ((100, 8, 120, 30), True)])
+def test_a_sidewalk_is_not_carried_on_through_a_building(house, filled):
+    from shapely.geometry import box
+
+    status = _short_sidewalk(buildings=gpd.GeoDataFrame(geometry=[box(*house)], crs=PROJECTED))
+    assert (not _fills(status).empty) is filled
+
+
+@pytest.mark.parametrize(("house", "filled"), [(None, False), ((0, 10, 200, 20), True)])
+def test_a_sidewalk_in_the_middle_of_a_street_is_not_carried_on(house, filled):
+    # Via Catania: another road on the outer side, of another name, with no building before it.
+    from shapely.geometry import box
+
+    status = _short_sidewalk(
+        more=[({"highway": "residential", "name": "Via C"}, [(0, 30), (200, 30)])],
+        buildings=NO_BUILDINGS if house is None
+        else gpd.GeoDataFrame(geometry=[box(*house)], crs=PROJECTED))
+    assert (not _fills(status).empty) is filled
+
+
+def test_a_sidewalk_of_a_street_with_more_roads_is_not_carried_on():
+    twin = ({"highway": "residential", "name": "Via A"}, [(0, -15), (200, -15)])
+    status = _short_sidewalk(more=[twin])
+    assert status.loc[0, "street_role"] == "outer" and _fills(status).empty
+
+
+def test_the_service_road_a_sidewalk_crosses_is_joined_to_it():
+    lane = ({"highway": "service", "foot": "yes"}, [(100, 0), (100, 50)])
+    status = _short_sidewalk(more=[lane])
+    assert sorted(g.wkt for g in _fills(status).geometry) == ["LINESTRING (100 6, 200 6)",
+                                                              "LINESTRING (60 6, 100 6)"]
+    ends = {p for g in status.loc[status["highway"] == "service"].geometry for p in g.coords}
+    assert (100.0, 6.0) in ends
+
+
+def test_a_carried_on_sidewalk_follows_the_bends_of_its_road_in_any_crs():
+    from walkscape.from_osm.sidewalks import pedestrian_osm_status
+
+    rows = [({"highway": "residential", "name": "Via A", "sidewalk": "left"},
+             [(0, 0), (100, 0), (200, 40)]),
+            ({"highway": "footway", "footway": "sidewalk"}, [(0, 6), (60, 6)]),
+            ({"highway": "residential", "name": "Via B"}, [(230, -35), (200, 40), (170, 115)])]
+    x, y = 1_395_000, 4_990_000
+    lines = gpd.GeoDataFrame(pd.DataFrame([t for t, _ in rows]),
+                             geometry=[LineString([(a + x, b + y) for a, b in xy])
+                                       for _, xy in rows], crs=PROJECTED)
+    for crs in (PROJECTED, "EPSG:4326"):
+        status = pedestrian_osm_status(lines.to_crs(crs), NO_BUILDINGS.to_crs(crs), offset=45.0,
+                                       fill_sidewalks=True)
+        fill = _fills(status).to_crs(PROJECTED).geometry
+        assert len(fill) == 1 and len(fill.iloc[0].coords) == 3
+        road = lines.geometry.iloc[0]
+        away = [road.distance(fill.iloc[0].interpolate(d)) for d in range(1, 130, 10)]
+        assert away == pytest.approx([6.0] * len(away), abs=0.15)

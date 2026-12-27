@@ -16,10 +16,18 @@ import shapely
 # OSM-style affirmative spellings.
 OSM_YES_VALUES = {"yes", "true", "1", "y"}
 
-# Highway classes whose edges are walking surfaces in their own right. Every other highway is a
-# road, a surface shared with vehicles.
+# Highway classes whose edges are walking surfaces in their own right.
 WALKWAY_HIGHWAYS = {
     "footway", "pedestrian", "path", "steps", "corridor", "track", "bridleway", "cycleway",
+}
+# The roads, surfaces shared with vehicles. Any other value is neither: the platform of a tram
+# stop often has the name of its street, and is no carriageway of it; an elevator, a bus stop, a
+# road that is only proposed (2026-12-25).
+ROAD_HIGHWAYS = {
+    "motorway", "trunk", "primary", "secondary", "tertiary",
+    "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link",
+    "unclassified", "residential", "living_street", "service", "road",
+    "busway", "bus_guideway", "raceway", "escape", "construction",
 }
 
 
@@ -258,6 +266,32 @@ def buildings_from_osm(
                                     distance=distance)
     features = features[features.geometry.notna()]
     features = features[features.geometry.geom_type.isin({"Polygon", "MultiPolygon"})]
+    if features.empty:
+        return features
+    features = features.reset_index()
+    if {"element", "id"} <= set(features.columns):
+        features = features.drop_duplicates(subset=["element", "id"]).reset_index(drop=True)
+    if crs is None:
+        crs = features.estimate_utm_crs()
+    return features.to_crs(crs)
+
+
+def crossings_from_osm(
+    query: Any,
+    download_method: str = "OSMplace",
+    distance: float | None = None,
+    crs: Any = None,
+) -> gpd.GeoDataFrame:
+    """The crossings OSM marks as points on the roads of an area (``highway=crossing``), without the
+    ones where nobody may cross (``crossing=no``), through cityImage's ``features_from_osm``
+    (OSMnx). The arguments are those of :func:`highways_from_osm`."""
+    ci = _require_cityimage("crossings_from_osm")
+    features = ci.features_from_osm(query, {"highway": "crossing"}, download_method=download_method,
+                                    distance=distance)
+    features = features[features.geometry.notna()]
+    features = features[features.geometry.geom_type.eq("Point")]
+    if "crossing" in features:
+        features = features[features["crossing"].ne("no")]
     if features.empty:
         return features
     features = features.reset_index()

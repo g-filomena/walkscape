@@ -26,8 +26,8 @@ Changelog = "https://github.com/g-filomena/walkscape/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
-# walkscape.from_osm.sidewalks (OSM download, network), walkscape.streets.label_streets and
-# walkscape.isovists, which use cityImage's features_from_osm, network_from_lines and isovist_measures.
+# walkscape.from_osm.sidewalks (OSM download, network) and walkscape.streets.label_streets, which
+# use cityImage's features_from_osm and network_from_lines.
 streets = ["cityImage>=3.0.0"]
 
 [tool.setuptools.packages.find]

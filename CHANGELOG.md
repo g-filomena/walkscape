@@ -5,8 +5,48 @@ version heading when one is cut.
 
 ## Unreleased
 
-### 2026-12-24 — the manual
+### 2026-12-27 — roundabouts, junctions, links: the network ends in one piece
 
+- **A new last stage** (`walkscape.from_osm._cleaning`) works on the network the road rules leave, a step at
+  a time; every step is in `docs/osm_manual.md`:
+  - roundabouts are walked round: the ring goes, and the way round is the one on the map, with only its
+    missing sides added (`roundabout`, `closes_ring`, `ring_link`);
+  - what is left in the middle of a junction goes, and so do short dead ends, zebra pieces that lead
+    nowhere and parts joined to nothing under 300 m (`junction`, `stub`, `crossing_to_nothing`,
+    `walkway_stub`, `detached`);
+  - roads on a bridge with its own footway, ramps of long underpasses and roads that go on only as
+    motorways or slip roads go (`bridge`, `underpass_ramp`, `motor_only`);
+  - what ends in nothing is joined to the line in front, straight on or at a right angle, at a crossing of
+    the map first of all (`corner_link`, `end_link`, `road_link`, `gap_link`, `crossing_point_link`);
+  - lines are cut where they cross, and two ends at one node have the same coordinates.
+- **Two new inputs**: `crossings`, the crossings OSM marks as points (`crossings_from_osm`), and `area`,
+  where the data is complete. `pedestrian_network_from_osm` finds both by itself.
+- **Cycleways stand for a missing sidewalk** when their tags say they have one (`tagged_cycleway`), or when
+  they are the outer side of a street (`outer_cycleway`), even with `foot=no` in the place of a road.
+- **A road walked on both sides goes**, whatever the type or name of the walkways (`walked_sides`).
+- **`access=no` and `private` are not read on `primary`, `secondary` and `tertiary` roads**; `foot=no`
+  always is.
+- **A `service` road or a car park never makes a road the middle of a street.** Short tunnels stay
+  (`short_tunnel`), and an outer road goes for a path in the green too.
+- `street_class` leaves every added link its own `highway`, not only the links of the squares.
+
+### 2026-12-25 — isovists without cityImage
+
+- **`walkscape.isovists.isovist_measures`**: the measures of one isovist (area, compactness,
+  occluding edges and their length) are walkscape's, moved from cityImage, which removes
+  `isovist_measures` in 3.3.0. `street_isovists` no longer needs cityImage; its results are the
+  same.
+
+### 2026-12-24 — no road back for a long way round; sidewalks that stop short; the manual
+
+- **A removed road no longer goes back because the way round is too long** (`kept_by="long_detour"` is
+  gone). Nearly all of them had a walkway drawn beside them, and stood twice in the network. The lines
+  that join a part cut off still go back (`reconnects`), and the report still counts the roads whose
+  ends are left far apart (`removed_detoured`).
+- **`fill_sidewalks`**, a new option of `pedestrian_osm_status`, `pedestrian_osm_features`,
+  `pedestrian_network_from_osm_features` and `pedestrian_network_from_osm`, off by default: a drawn
+  sidewalk that stops short is carried on along a residential road whose own tags say there is a
+  sidewalk on that side (`kept_by="sidewalk_fill"`).
 - `docs/osm_manual.md` says how every OSM line is decided and what wins over what. It replaces
   `docs/sidewalks_guide.md`, which was behind the code.
 

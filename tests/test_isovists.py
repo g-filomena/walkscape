@@ -1,13 +1,18 @@
-"""Street isovists: openness and corners on shapes whose answer is known."""
+"""Street isovists: openness and corners on shapes whose answer is known; the measures of one
+isovist on ray fans whose answer is known, and on seeded random fans: the area is that of the
+polygon through the ray tips, the compactness is in (0, 1], nothing changes when the rays are
+numbered from another one, an occluding edge is exactly a pair of neighbouring rays at different
+obstructions whose lengths differ by more than ``min_jump`` and ``jump_ratio`` times the shorter,
+and walls only ever remove occluding edges."""
+
+import math
 
 import geopandas as gpd
 import numpy as np
 import pytest
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Polygon, box
 
-pytest.importorskip("cityImage")
-
-from walkscape.isovists import street_isovists  # noqa: E402
+from walkscape.isovists import isovist_measures, street_isovists
 
 CRS = "EPSG:3003"
 
@@ -56,3 +61,105 @@ def test_the_result_follows_the_edges_index_and_workers_agree():
     many = street_isovists(streets, blocks, chunk_size=2, num_workers=2)
     assert list(one.index) == [10, 11, 12, 13, 14, 15]
     assert np.allclose(one.to_numpy(), many.to_numpy())
+
+
+# --- the measures of one isovist ------------------------------------------------------------
+
+
+def test_an_open_plane_is_a_circle_with_no_corners():
+    k, r = 64, 100.0
+    area, compactness, occlusions, occlusivity = isovist_measures(np.full(k, r), np.full(k, -1))
+    assert area == pytest.approx(0.5 * k * r * r * np.sin(2 * np.pi / k))
+    assert compactness == pytest.approx(1.0, abs=0.01)
+    assert occlusions == 0
+    assert occlusivity == 0.0
+
+
+def test_a_facade_split_into_footprints_is_not_a_corner():
+    radii = np.array([10.0, 10.5, 11.0, 10.5])
+    hits = np.array([1, 2, 3, 4])
+    assert isovist_measures(radii, hits)[2] == 0
+
+
+def test_a_view_passing_a_corner_is_one_occluding_edge():
+    radii = np.array([10.0, 10.0, 80.0, 80.0])
+    hits = np.array([1, 1, -1, -1])
+    area, compactness, occlusions, occlusivity = isovist_measures(radii, hits)
+    # two jumps around the circle: 10 -> 80 and, wrapping round, 80 -> 10
+    assert occlusions == 2
+    assert occlusivity == pytest.approx(140.0)
+
+
+def test_the_isovist_of_a_circle_is_nearly_round():
+    area, compactness, occlusions, _ = isovist_measures(np.full(360, 10.0), np.full(360, -1))
+    assert compactness == pytest.approx(1.0, abs=1e-4)
+    assert area == pytest.approx(math.pi * 100, rel=1e-3)
+    assert occlusions == 0
+
+
+def _fan(seed):
+    rng = np.random.default_rng(seed)
+    k = int(rng.integers(4, 73))
+    return rng.uniform(0.5, 500, k), rng.integers(-1, 5, k)
+
+
+SEEDS = range(40)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_the_area_is_the_polygon_through_the_ray_tips(seed):
+    radii, hits = _fan(seed)
+    area, compactness, occlusions, occlusivity = isovist_measures(radii, hits)
+    angles = np.arange(len(radii)) * 2 * math.pi / len(radii)
+    polygon = Polygon(np.column_stack([radii * np.cos(angles), radii * np.sin(angles)]))
+    assert area == pytest.approx(polygon.area, rel=1e-9)
+    assert 0.0 < compactness <= 1.0 + 1e-12
+    assert occlusions >= 0 and occlusivity >= 0.0
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_the_measures_do_not_depend_on_the_first_ray(seed):
+    radii, hits = _fan(seed)
+    shift = seed % len(radii)
+    reference = isovist_measures(radii, hits)
+    rolled = isovist_measures(np.roll(radii, shift), np.roll(hits, shift))
+    assert rolled[0] == pytest.approx(reference[0], rel=1e-9)
+    assert rolled[1] == pytest.approx(reference[1], rel=1e-9)
+    assert rolled[2] == reference[2]
+    assert rolled[3] == pytest.approx(reference[3], rel=1e-9)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize(("min_jump", "ratio"), [(0.0, 0.0), (2.0, 0.5), (20.0, 1.5)])
+def test_occluding_edges_are_as_defined(seed, min_jump, ratio):
+    radii, hits = _fan(seed)
+    _, _, occlusions, occlusivity = isovist_measures(radii, hits, min_jump=min_jump, jump_ratio=ratio)
+    expected, length = 0, 0.0
+    for i in range(len(radii)):
+        j = (i + 1) % len(radii)
+        jump = abs(radii[j] - radii[i])
+        if hits[i] != hits[j] and jump > min_jump and jump > ratio * min(radii[i], radii[j]):
+            expected += 1
+            length += jump
+    assert occlusions == expected
+    assert occlusivity == pytest.approx(length)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_walls_only_remove_occluding_edges(seed):
+    """Walls can only tell a jump along a facade from one past a corner: never add an edge."""
+    radii, hits = _fan(seed)
+    angles = np.arange(len(radii)) * 2 * math.pi / len(radii)
+    # each ray's wall: a segment square to the ray at its tip
+    walls = np.column_stack(
+        [
+            radii * np.cos(angles) - np.sin(angles),
+            radii * np.sin(angles) + np.cos(angles),
+            radii * np.cos(angles) + np.sin(angles),
+            radii * np.sin(angles) - np.cos(angles),
+        ]
+    )
+    without = isovist_measures(radii, hits)
+    with_walls = isovist_measures(radii, hits, walls=walls)
+    assert with_walls[2] <= without[2]
+    assert with_walls[0] == without[0] and with_walls[1] == without[1]

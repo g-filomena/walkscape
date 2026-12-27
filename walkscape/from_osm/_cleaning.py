@@ -1,0 +1,123 @@
+"""From the lines the road rules leave to the final network, a step at a time
+(``docs/osm_manual.md``, stages D to H). Each step works on what the previous ones left."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import geopandas as gpd
+import numpy as np
+import shapely
+
+from . import _doubles, _junctions, _links, _roundabouts
+from ._lines import Lines
+from .sidewalks import _projected
+
+# Where the data ends, if nobody says: the ground within twice ``DATA_CELL`` metres of the lines,
+# less ``DATA_CELL``.
+DATA_CELL = 100.0
+
+
+def _useful_cycleways(net: Lines) -> None:
+    _doubles.useful_cycleways(net, [face for face, _, _ in _roundabouts.circles(net)])
+    _forbid(net)
+
+
+def _doubled_cycleways(net: Lines) -> None:
+    _doubles.doubled_cycleways(net)
+    _forbid(net)
+
+
+def _forbid(net: Lines) -> None:
+    """A ``foot=no`` cycleway that takes no road's place is forbidden to all the later steps."""
+    net.foot[net.forbidden & ~net.on] = "no"
+
+
+STEPS: tuple[tuple[str, Callable[[Lines], None]], ...] = (
+    ("tie", Lines.tie),
+    # D. Two lines for one path, and roads that lead only to motor traffic.
+    ("useful cycleways", _useful_cycleways),
+    ("doubled cycleways", _doubled_cycleways),
+    ("bridges", _doubles.bridges),
+    ("underpass ramps", _doubles.underpass_ramps),
+    ("motor only", _doubles.motor_only),
+    ("between removed", _doubles.between_removed),
+    # E. Roundabouts.
+    ("roundabouts", _roundabouts.roundabouts),
+    # F and G. What is left in the junctions goes, the links join what is loose, and what the links
+    # show to be left over goes too.
+    ("leftovers", _junctions.leftovers),
+    ("stubs before the links", lambda net: _junctions.stubs(net, facing=True)),
+    ("corners", _links.corners),
+    ("loose walkways", _links.loose_walkways),
+    ("loose roads", _links.loose_roads),
+    ("stubs", _junctions.stubs),
+    ("gaps", _links.gaps),
+    ("ends beside", _links.ends_beside),
+    ("ends across", _links.ends_across),
+    ("closed roundabouts", _roundabouts.close_again),
+    ("triangles", _junctions.triangles),
+    ("closed rings", _junctions.closed_rings),
+    ("beside a road", _junctions.beside_a_road),
+    ("last pieces", _junctions.last_pieces),
+    ("stubs again", _junctions.stubs),
+    # H. What goes back, and the last cleaning.
+    ("in front of houses", _links.in_front_of_houses),
+    ("short of a walkway", _links.short_of_a_walkway),
+    ("crossing points", _links.at_crossing_points),
+    ("sides that hold", _roundabouts.sides_that_hold),
+    ("beside rings", _roundabouts.beside_rings),
+    ("last cleaning", _links.last_cleaning),
+)
+
+
+def clean(net: Lines) -> Lines:
+    """Runs every step on ``net``, in place."""
+    for _, step in STEPS:
+        step(net)
+    return net
+
+
+def _in_metres(shapes: Any, crs: Any, like: Any) -> np.ndarray:
+    """The geometries of a GeoDataFrame, a GeoSeries or one shape (in ``like``), in ``crs``."""
+    if not isinstance(shapes, (gpd.GeoDataFrame, gpd.GeoSeries)):
+        shapes = gpd.GeoSeries([shapes], crs=like)
+    shapes = shapes.geometry[shapes.geometry.notna() & ~shapes.geometry.is_empty]
+    if len(shapes) and crs is not None and shapes.crs is not None:
+        shapes = shapes.to_crs(crs)
+    return np.asarray(shapes.values, dtype=object)
+
+
+def _ground_covered(lines: np.ndarray):
+    """The ground the lines cover, less a margin: beyond it they may go on, and an end leads
+    somewhere for all we know."""
+    lines = lines[shapely.length(lines) > 0]
+    xy = shapely.get_coordinates(shapely.segmentize(lines, DATA_CELL / 2))
+    cells = np.unique(np.floor(xy / DATA_CELL).astype(int), axis=0) * DATA_CELL
+    if not len(cells):
+        return shapely.Polygon()
+    ground = shapely.union_all(shapely.box(*cells.T, *(cells + DATA_CELL).T)).buffer(2 * DATA_CELL)
+    ground = shapely.union_all([shapely.Polygon(p.exterior) for p in shapely.get_parts(ground)])
+    return ground.buffer(-3 * DATA_CELL)
+
+
+def finish(status: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame, reach: float,
+           crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None, area: Any = None
+           ) -> tuple[gpd.GeoDataFrame, np.ndarray]:
+    """Stages D to H on the network the road rules leave (``status``,
+    :func:`walkscape.from_osm.pedestrian_osm_status`): the table with the lines cut where they meet
+    and the links added, and its geometries in metres. ``reach`` is the longest distance of a
+    sidewalk from its road in the city; ``crossings`` and ``area`` are as given by the user."""
+    projected = _projected(status)
+    houses = shapely.make_valid(_in_metres(buildings, projected.crs, status.crs))
+    houses = houses[np.isin(shapely.get_type_id(houses), (3, 6))]
+    points = np.empty(0, dtype=object)
+    if crossings is not None:
+        if "crossing" in getattr(crossings, "columns", ()):
+            crossings = crossings[crossings["crossing"].ne("no")]
+        points = _in_metres(crossings, projected.crs, status.crs)
+        points = points[shapely.get_type_id(points) == 0]
+    lines = np.asarray(projected.geometry.values)
+    ground = (_ground_covered(lines) if area is None
+              else shapely.union_all(_in_metres(area, projected.crs, status.crs)))
+    return clean(Lines(projected, houses, points, reach, ground)).table(status)
