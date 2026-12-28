@@ -16,7 +16,8 @@ version heading when one is cut.
   they make useless go; crossings drawn too short are carried on; traffic islands are crossed.
 - **Slip roads with no sidewalk of their own and elevators go** (`slip_road`, `elevator`), and so does a
   `service` road with a walkway along 90 % of one side.
-- **A `foot=no` cycleway takes a road's place** also where the only sidewalk of the road is on the other side.
+- **A `foot=no` cycleway takes a road's place** also where the only sidewalk of the road is on the other side,
+  but not between two carriageways of the same street; a walkway beside it is kept instead of it.
 
 ### 2026-12-27 — roundabouts, junctions, links: the network ends in one piece
 

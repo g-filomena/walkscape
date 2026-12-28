@@ -10,6 +10,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import shapely
+from shapely.ops import substring
 
 from . import sidewalks as rules
 from ._lines import ROUNDABOUT_TAGS, Lines, heading, text, turn
@@ -327,8 +328,10 @@ def between_removed(net: Lines) -> None:
 
 def on_the_other_side(net: Lines) -> None:
     """A ``foot=no`` cycleway takes a road's place too where the tags of the road put its only
-    sidewalk on the other side, with no walkway beyond the cycleway; the same cycleway goes on along
-    the road, whatever is near. What that road leaves loose is carried on to the cycleway, or goes."""
+    sidewalk on the other side, with no walkway beyond the cycleway. The road goes as far as the same
+    cycleway runs along it; where a walkway runs beside the two, that one stands for them. A cycleway
+    between two carriageways of a street takes the place of neither: people walk on the outer sides.
+    What the road leaves loose is carried on to the cycleway, or goes."""
     on, cycleway = net.on & net.ok, (net.highway == "cycleway") & (net.foot == "no")
     streets = on & net.road & np.isin(net.highway, list(ROAD_HIGHWAYS - _NO_CARRIAGEWAY))
     walkway = on & ~net.road & (net.footway != "crossing")
@@ -337,7 +340,7 @@ def on_the_other_side(net: Lines) -> None:
     along: dict[int, set[int]] = {}
     for i in map(int, left_out):
         beside = net.beside(i, streets)
-        if not any(beside):
+        if not any(beside) or _between_carriageways(net, i, {b[1] for b in beside if b}):
             continue
         near, alone, same = net.beside(i, walkway), 0, 0
         middle = net.line[i].interpolate(0.5, normalized=True)
@@ -380,8 +383,90 @@ def on_the_other_side(net: Lines) -> None:
            if np.mean([b is not None for b in net.beside(j, paths)]) >= 0.6]
     loose = net.point[np.unique(net.node[out])] if out else np.empty((0, 2))
     net.take_out(out, "side_road")
+    _leave_to_walkways(net, back, walkway)
     if len(loose):
         _tie_to(net, loose)
+
+
+def _between_carriageways(net: Lines, i: int, beside: set[int]) -> bool:
+    """Carriageways of one street, one of them in ``beside``, run on both sides of line ``i`` over half
+    of its length, with no houses in between."""
+    carriageway = net.road & net.ok & net.ground & np.isin(
+        net.highway, list(ROAD_HIGHWAYS - _NO_CARRIAGEWAY))
+    for name in {net.name[j] for j in beside} - {""}:
+        same = carriageway & (net.name == name)
+        sides = [net.beside(i, same, rules.STREET_FALLBACK_OFFSET, side=s) for s in (1, -1)]
+        both = [a is not None and b is not None and not net.through_building(
+                    shapely.shortest_line(net.line[a[1]], net.line[b[1]]))
+                for a, b in zip(*sides, strict=True)]
+        if np.mean(both) >= 0.5:
+            return True
+    return False
+
+
+def _leave_to_walkways(net: Lines, rows: list[int], walkway: np.ndarray) -> None:
+    """The cycleways ``rows`` go where a walkway runs beside them
+    (:data:`walkscape.from_osm.sidewalks.CYCLEWAY_DOUBLED_OFFSET`), and what stays of them is joined to
+    it at a right angle. A gap between two walkways that are joined nearby goes too."""
+    from ._links import _joined, _onto  # it needs this module
+    walkway = np.r_[walkway, np.zeros(len(net.line) - len(walkway), dtype=bool)] & net.on
+    step, reach = 3.0, net.reach
+    links, rest, out = [], {}, []
+    graph = net.graph(walkway | (net.on & net.ok & net.road))
+    for whole in shapely.get_parts(shapely.line_merge(shapely.union_all(net.line[rows]))):
+        own = [i for i in rows if whole.distance(net.line[i].interpolate(0.5, normalized=True)) < 0.01]
+        samples = []
+        for i in own:
+            found = net.beside(i, walkway, rules.CYCLEWAY_DOUBLED_OFFSET, step)
+            for k, near in enumerate(found):
+                at = min(step / 2 + k * step, net.length[i])
+                samples.append((whole.project(net.line[i].interpolate(at)), near[1] if near else -1))
+        samples.sort()
+        # Runs of points with and without a walkway; one shorter than the offset is no run.
+        runs: list[list] = []
+        for at, j in samples:
+            if runs and (runs[-1][0] >= 0) == (j >= 0):
+                runs[-1][2], runs[-1][4] = at, j
+            else:
+                runs.append([j, at, at, j, j])
+        k = 0
+        while len(runs) > 1 and k < len(runs):
+            if runs[k][2] - runs[k][1] + step >= rules.CYCLEWAY_DOUBLED_OFFSET:
+                k += 1
+                continue
+            near = runs[k - 1:k] + runs[k + 1:k + 2] if k else runs[1:2]
+            first, last = min(near[0][1], runs[k][1]), max(near[-1][2], runs[k][2])
+            runs[max(k - 1, 0):k + 2] = [[near[0][0], first, last, near[0][3], near[-1][4]]]
+            k = 0
+        stays = []
+        for k, (j, a, b, _, _) in enumerate(runs):
+            if j >= 0:
+                continue
+            before = runs[k - 1] if k else None
+            after = runs[k + 1] if k + 1 < len(runs) else None
+            a = 0.0 if before is None else before[2]
+            b = whole.length if after is None else after[1]
+            ends = [(whole.interpolate(at), run[c]) for at, run, c in
+                    ((a, before, 4), (b, after, 3)) if run is not None]
+            ties = [shapely.shortest_line(p, net.line[j]) for p, j in ends]
+            if len(ties) == 2 and b - a <= 2 * reach:
+                one, other = (_onto(net, j, shapely.get_point(tie, -1))
+                              for (_, j), tie in zip(ends, ties, strict=True))
+                if _joined(graph, one, other):
+                    continue
+            stays.append(substring(whole, a, b))
+            links += ties
+        left = shapely.union_all(stays) if stays else None
+        for i in own:
+            part = [] if left is None else [s for s in shapely.get_parts(shapely.intersection(
+                net.line[i], left.buffer(0.01))) if s.length > 0.5]
+            if not part:
+                out.append(i)
+            elif sum(s.length for s in part) < net.length[i] - 0.5:
+                rest[i] = shapely.MultiLineString(part)
+    net.take_out(out, "doubled_line")
+    net.shorten(rest, "doubled_line")
+    net.add([link for link in links if link.length > 0.05], "end_link")
 
 
 def _tie_to(net: Lines, loose: np.ndarray) -> None:

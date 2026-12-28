@@ -242,11 +242,12 @@ class Lines:
         found = self.tree.query(shape, predicate="intersects")
         return found[mask[found]]
 
-    def beside(self, i: int, mask: np.ndarray, within: float | None = None, step: float = 6.0
-               ) -> list[tuple[float, int, int] | None]:
+    def beside(self, i: int, mask: np.ndarray, within: float | None = None, step: float = 6.0,
+               side: int = 0) -> list[tuple[float, int, int] | None]:
         """At a point every ``step`` metres of line ``i``, the nearest line in ``mask`` that runs
         along it ``within`` metres (``reach``): how far, which, and on which side (1 on the left of
-        the line as drawn, -1 on the right). None where there is none."""
+        the line as drawn, -1 on the right; only there, if ``side`` is given). None where there is
+        none."""
         line, out = self.line[i], []
         for at in np.arange(step / 2, max(line.length, step / 2 + 0.1), step):
             at = min(at, line.length)
@@ -258,7 +259,9 @@ class Lines:
                 far = np.hypot(*v)
                 if (j != i and far > 0.3 and abs(v @ along) < 0.35 * far
                         and abs(heading(self.line[j], where, 3.0) @ along) > 0.94):
-                    found.append((far, int(j), 1 if along[0] * v[1] - along[1] * v[0] > 0 else -1))
+                    there = 1 if along[0] * v[1] - along[1] * v[0] > 0 else -1
+                    if side in (0, there):
+                        found.append((far, int(j), there))
             out.append(min(found, default=None))
         return out
 

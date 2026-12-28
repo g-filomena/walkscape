@@ -157,7 +157,8 @@ The third case has limits of its own:
 
 - the cycleway stays only where, thanks to it, the road beside it has gone. Elsewhere it is not needed;
 - one tagged `foot=no` counts too, but only in the place of an outer road that has no sidewalk in its
-  tags. For every other rule it is still forbidden;
+  tags, or has it only on the other side ([section 7.4](#74-with-the-crossings-in-place), step 1). For
+  every other rule it is still forbidden;
 - where it runs within 8 m of a walkway for half of its length, only one of the two stays
   (`doubled_line`).
 
@@ -314,7 +315,8 @@ F  -  S  -  C  -  C  -  S
 ```
 
 **A cycleway on the outer side.** With no walkway beyond it, it stays and the outer road goes. If that
-road has a sidewalk in its tags, a `foot=no` cycleway does not take its place.
+road has a sidewalk in its tags, a `foot=no` cycleway does not take its place here
+([section 7.4](#74-with-the-crossings-in-place) looks at it again).
 
 ```
 F  -  S  -  C  -  C  -  S  -  y          S[right]  -  y[foot=no]
@@ -579,6 +581,12 @@ last, in this order, and the last cleaning runs again after them.
 | 10 | the last piece of a street, between the walkway across it and a road that stays, where that road has its crossings marked | goes, and the crossings are drawn. A street that carries on beyond the road needs one on each side | `junction`, `crossing_point_link` |
 | 11 | a walkway drawn over a road within 6 m of a marked crossing | goes over it at the crossing | |
 | 12 | a line put back to join a part that has gone since | goes | `stub` |
+
+**A cycleway in the middle.** Step 1 is for a cycleway on the edge of its street. One between two
+carriageways of the same street (the same name, up to 40 m away, no houses in between) takes the place of
+neither: the sidewalks are along the houses, so the outer roads stay. Where a walkway runs within 8 m of
+the cycleway that came in, the walkway is the one that stays (`doubled_line`). The cycleway fills the
+gaps of the walkway, but not a short one (up to twice `walked`) whose two ends are joined within 50 m.
 
 **The angle of a crossing.** People cross along the street they are following, so a crossing drawn at a
 marked point (8 and 10) is parallel to the street that meets the road there. It is at a right angle to the
