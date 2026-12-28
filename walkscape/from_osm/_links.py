@@ -70,6 +70,21 @@ def _shoot(net: Lines, p: np.ndarray, v: np.ndarray, targets: np.ndarray, own: i
     return link, k
 
 
+def _straight_to(net: Lines, p: np.ndarray, v: np.ndarray, targets: np.ndarray, but=()):
+    """The link from ``p`` in direction ``v`` to the first line of ``targets`` within reach, at
+    whatever angle, through no building; or None."""
+    ray, start, hits = shapely.LineString([p + v * 0.05, p + v * net.reach]), shapely.Point(p), []
+    for j in net.touching(ray, targets):
+        if j not in but:
+            met = shapely.intersection(ray, net.line[j]).centroid
+            hits.append((start.distance(met), int(j), met))
+    if not hits:
+        return None
+    far, _, met = min(hits, key=lambda hit: hit[:2])
+    link = shapely.LineString([p, (met.x, met.y)])
+    return None if far < 0.05 or net.through_building(link) else link
+
+
 def _stopped(net: Lines, p: np.ndarray, within: float = 2.0) -> bool:
     """A street stops here on purpose: the side of a roundabout it reached is not walked."""
     return any(np.hypot(p[0] - s.x, p[1] - s.y) < within for s in net.stopped)
@@ -731,13 +746,15 @@ def _walkway_stubs(net: Lines) -> set[int]:
 
 
 def _useless_links(net: Lines) -> list[int]:
-    """The added links that join two points already joined on foot in twice their length."""
+    """The added links that join two points already joined on foot in twice their length; not what
+    stands for the sidewalks of a street (``draw_sidewalks``)."""
     walkway = net.on & net.ok & ~net.road
     graph = nx.MultiGraph()
     graph.add_edges_from((int(net.node[i, 0]), int(net.node[i, 1]), int(i),
                           {"w": float(net.length[i])}) for i in np.flatnonzero(walkway))
     out = []
-    for i in sorted(np.flatnonzero(walkway & (net.link != "") & (net.length <= net.reach)
+    links = (net.link != "") & ~np.isin(net.link, ("drawn_sidewalk", "drawn_crossing"))
+    for i in sorted(np.flatnonzero(walkway & links & (net.length <= net.reach)
                                    & (net.length > 3)), key=lambda i: -net.length[i]):
         a, b = map(int, net.node[i])
         if a == b:
@@ -761,7 +778,8 @@ def last_cleaning(net: Lines) -> None:
             [i for i, e, _ in _loose_ends(net, (net.footway == "crossing") & ~net.road)
              if net.length[i] <= STUB_MAX_LENGTH and roads[net.node[i, 1 - e]] and not net.link[i]],
             "crossing_to_nothing")
-        changed += net.take_out([i for i, _, _ in _loose_ends(net, net.link != "")], "loose_link")
+        links = (net.link != "") & (net.link != "drawn_sidewalk")
+        changed += net.take_out([i for i, _, _ in _loose_ends(net, links)], "loose_link")
         if not changed:
             break
     on = net.on & net.ok

@@ -113,6 +113,7 @@ The same count, in pieces and kilometres for each rule, is in `edges.attrs["side
 |---|---|---|
 | `sidewalk_policy="centrelines"` | `"sidewalks"` | the opposite choice: one line per street, without the drawn sidewalks |
 | `fill_sidewalks=True` | `False` | carries on the sidewalks that stop before the corner, only along residential roads tagged as having one on that side; the lines added are marked `kept_by="sidewalk_fill"` |
+| `draw_sidewalks=True` | `False` | draws both sidewalks, and the crossings, of the residential streets that have them only in the tags (`sidewalk=both`), in the place of the road; the lines are deduced, and marked `kept_by="drawn_sidewalk"` and `"drawn_crossing"` |
 
 The [others](https://github.com/g-filomena/walkscape/blob/main/docs/osm_manual.md#11-parameters) are in the
 manual.

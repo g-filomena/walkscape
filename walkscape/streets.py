@@ -36,7 +36,7 @@ from .from_osm.sidewalks import LINKS
 
 # The links added to the network, by ``kept_by``; not the ends of sidewalks carried on, which are
 # sidewalks.
-ADDED_LINKS = set(LINKS) - {"sidewalk_link", "sidewalk_fill"}
+ADDED_LINKS = set(LINKS) - {"sidewalk_link", "sidewalk_fill", "drawn_sidewalk"}
 
 # Road classes from the most to the least important, for telling a carriageway from the side road
 # that runs beside it under the same name. ``*_link`` takes its parent's rank.

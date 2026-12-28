@@ -1,5 +1,5 @@
 """From the lines the road rules leave to the final network, a step at a time
-(``docs/osm_manual.md``, stages D to H). Each step works on what the previous ones left."""
+(``docs/osm_manual.md``, stages D to I). Each step works on what the previous ones left."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -9,7 +9,7 @@ import geopandas as gpd
 import numpy as np
 import shapely
 
-from . import _doubles, _junctions, _links, _roundabouts
+from . import _crossings, _doubles, _drawn, _junctions, _links, _roundabouts
 from ._lines import Lines
 from .sidewalks import _projected
 
@@ -68,6 +68,22 @@ STEPS: tuple[tuple[str, Callable[[Lines], None]], ...] = (
     ("sides that hold", _roundabouts.sides_that_hold),
     ("beside rings", _roundabouts.beside_rings),
     ("last cleaning", _links.last_cleaning),
+    # I. With the network in one piece: what is not walked on after all, and what the crossings of the
+    # map make useless.
+    ("links of the rules", _crossings.links_of_the_rules),
+    ("on the other side", _doubles.on_the_other_side),
+    ("facing ends", _crossings.facing_ends),
+    ("slip roads", _crossings.slip_roads),
+    ("streets that stop", _crossings.streets_that_stop),
+    ("islands", _crossings.islands),
+    ("cycleways back", _crossings.cycleways_back),
+    ("short crossings", _crossings.short_crossings),
+    ("between walkways", _crossings.between_walkways),
+    ("last piece of a street", _crossings.last_piece_of_a_street),
+    ("through the crossing", _crossings.through_the_crossing),
+    ("reconnecting nothing", _crossings.reconnecting_nothing),
+    ("last stubs", _junctions.stubs),
+    ("last cleaning again", _links.last_cleaning),
 )
 
 
@@ -102,12 +118,14 @@ def _ground_covered(lines: np.ndarray):
 
 
 def finish(status: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame, reach: float,
-           crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None, area: Any = None
+           crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None, area: Any = None,
+           draw_sidewalks: bool = False
            ) -> tuple[gpd.GeoDataFrame, np.ndarray]:
-    """Stages D to H on the network the road rules leave (``status``,
+    """Stages D to I on the network the road rules leave (``status``,
     :func:`walkscape.from_osm.pedestrian_osm_status`): the table with the lines cut where they meet
     and the links added, and its geometries in metres. ``reach`` is the longest distance of a
-    sidewalk from its road in the city; ``crossings`` and ``area`` are as given by the user."""
+    sidewalk from its road in the city; ``crossings``, ``area`` and ``draw_sidewalks`` are as
+    given by the user."""
     projected = _projected(status)
     houses = shapely.make_valid(_in_metres(buildings, projected.crs, status.crs))
     houses = houses[np.isin(shapely.get_type_id(houses), (3, 6))]
@@ -120,4 +138,7 @@ def finish(status: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame, reach: float,
     lines = np.asarray(projected.geometry.values)
     ground = (_ground_covered(lines) if area is None
               else shapely.union_all(_in_metres(area, projected.crs, status.crs)))
-    return clean(Lines(projected, houses, points, reach, ground)).table(status)
+    net = clean(Lines(projected, houses, points, reach, ground))
+    if draw_sidewalks:
+        _drawn.draw_sidewalks(net)
+    return net.table(status)

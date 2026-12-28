@@ -323,3 +323,89 @@ def between_removed(net: Lines) -> None:
     rules._between_removed(roads, gone, (net.kept_by != "")[k])
     net.take_out(k[np.array([v is not None for v in gone], dtype=bool) & ~before],
                  "between_removed")
+
+
+def on_the_other_side(net: Lines) -> None:
+    """A ``foot=no`` cycleway takes a road's place too where the tags of the road put its only
+    sidewalk on the other side, with no walkway beyond the cycleway; the same cycleway goes on along
+    the road, whatever is near. What that road leaves loose is carried on to the cycleway, or goes."""
+    on, cycleway = net.on & net.ok, (net.highway == "cycleway") & (net.foot == "no")
+    streets = on & net.road & np.isin(net.highway, list(ROAD_HIGHWAYS - _NO_CARRIAGEWAY))
+    walkway = on & ~net.road & (net.footway != "crossing")
+    left_out = np.flatnonzero(~net.on & net.ok & net.ground & cycleway)
+    back: list[int] = []
+    along: dict[int, set[int]] = {}
+    for i in map(int, left_out):
+        beside = net.beside(i, streets)
+        if not any(beside):
+            continue
+        near, alone, same = net.beside(i, walkway), 0, 0
+        middle = net.line[i].interpolate(0.5, normalized=True)
+        for road, walk in zip(beside, near, strict=True):
+            if not road:
+                continue
+            j = road[1]
+            at = net.line[j].project(middle)
+            foot, u = net.line[j].interpolate(at), heading(net.line[j], at, 3.0)
+            on_left = u[0] * (middle.y - foot.y) - u[1] * (middle.x - foot.x) > 0
+            here, there = (net.left[j], net.right[j]) if on_left else (net.right[j], net.left[j])
+            if here == "attached" or there != "attached":
+                continue
+            same += 1
+            along.setdefault(i, set()).add(j)
+            alone += not (walk and walk[2] == -road[2])
+        if alone / len(beside) >= 0.5:
+            back.append(i)
+        elif same / len(beside) < 0.5:
+            along.pop(i, None)
+    if not back:
+        return
+    more = [i for i in along if i not in back]
+    short = [int(i) for i in left_out if net.length[i] <= 2 * net.reach]
+    while True:
+        nodes = set(net.node[back].ravel().tolist())
+        paths = on & (net.highway == "cycleway")
+        paths[back] = True
+        ends = net.degree(paths, False)
+        new = [i for i in more if i not in back and nodes & set(net.node[i].tolist())]
+        new += [i for i in short if i not in back and i not in new
+                and nodes & set(net.node[i].tolist()) and (ends[net.node[i]] > 0).all()]
+        if not new:
+            break
+        back += new
+    net.put_back(back, "outer_cycleway")
+    paths = np.zeros(len(net.line), dtype=bool)
+    paths[back] = True
+    out = [j for j in sorted({j for i in back for j in along.get(i, ())})
+           if np.mean([b is not None for b in net.beside(j, paths)]) >= 0.6]
+    loose = net.point[np.unique(net.node[out])] if out else np.empty((0, 2))
+    net.take_out(out, "side_road")
+    if len(loose):
+        _tie_to(net, loose)
+
+
+def _tie_to(net: Lines, loose: np.ndarray) -> None:
+    """What ends at the points ``loose``, where a road went: straight on to a walkway, or out."""
+    from ._junctions import stubs  # it needs this module
+    from ._links import _leaving, _loose_ends, _straight_to
+    before = net.on.copy()
+    stubs(net)
+    gone = np.flatnonzero(before & ~net.on)
+    if len(gone):
+        loose = np.r_[loose, net.point[np.unique(net.node[gone])]]
+    tree = shapely.STRtree(shapely.points(loose))
+
+    def there(p) -> bool:
+        return len(tree.query(shapely.Point(p), predicate="dwithin", distance=0.1)) > 0
+
+    everything = np.ones(len(net.line), dtype=bool)
+    net.take_out([i for i, _, p in _loose_ends(net, net.link != "") if there(p)], "loose_link")
+    links, walkway = [], net.on & net.ok & ~net.road
+    for i, _, p in _loose_ends(net, everything):
+        if there(p):
+            link = _straight_to(net, p, _leaving(p, net.line[i], 5.0), walkway, (i,))
+            if link is not None:
+                links.append(link)
+            elif net.road[i] and net.length[i] < rules.STUB_MAX_LENGTH:
+                net.take_out([i], "stub")
+    net.add(links, "end_link")

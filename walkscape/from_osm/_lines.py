@@ -100,7 +100,8 @@ class Lines:
     on both sides, ``""``); ``source``, its row in the table it comes from (-1 for a link); ``link``,
     the ``kept_by`` of a link; ``out_by`` and ``back_by``, why a step took it out or put it back;
     ``gone_for`` and ``stays_for``, the ``removed_by`` and ``kept_by`` it ends up with; ``hold``, not to
-    be taken for a stub. And the tags of :data:`TAGS`.
+    be taken for a stub; ``left`` and ``right``, what the tags say of each side (``carried``: of the road
+    it carries on); ``outline``, the edge of a pedestrian area. And the tags of :data:`TAGS`.
 
     ``reach`` is the longest distance of a sidewalk from its road in the city
     (``sidewalk_limits``, ``walked``). An end outside ``area`` is on the edge of the data: the line
@@ -136,6 +137,13 @@ class Lines:
         some = np.isin(left, ["attached", "separate"]) | np.isin(right, ["attached", "separate"])
         c["paved"] = np.where(some, "yes", np.where((left == "no") & (right == "no"), "no", "")
                               ).astype(object)
+        # Each side by itself, as in the tags of the road or of the one it carries on; and the outline
+        # of a pedestrian area.
+        for name, tag in (("left", "tag_left"), ("right", "tag_right"), ("outline", "area_ring")):
+            c[name] = (status[tag].astype(object).where(status[tag].notna(), "").to_numpy(object)
+                       if tag in status else np.full(n, "", dtype=object)).copy()
+        c["carried"] = (status["sidewalk_carried"].fillna(False).astype(bool).to_numpy().copy()
+                        if "sidewalk_carried" in status else np.zeros(n, dtype=bool))
         c["on"] = status["in_network"].to_numpy(bool).copy()
         c["source"] = np.arange(n)
         for text in ("link", "out_by", "back_by"):
@@ -233,6 +241,26 @@ class Lines:
     def touching(self, shape, mask: np.ndarray) -> np.ndarray:
         found = self.tree.query(shape, predicate="intersects")
         return found[mask[found]]
+
+    def beside(self, i: int, mask: np.ndarray, within: float | None = None, step: float = 6.0
+               ) -> list[tuple[float, int, int] | None]:
+        """At a point every ``step`` metres of line ``i``, the nearest line in ``mask`` that runs
+        along it ``within`` metres (``reach``): how far, which, and on which side (1 on the left of
+        the line as drawn, -1 on the right). None where there is none."""
+        line, out = self.line[i], []
+        for at in np.arange(step / 2, max(line.length, step / 2 + 0.1), step):
+            at = min(at, line.length)
+            point, along, found = line.interpolate(at), heading(line, at, 3.0), []
+            for j in self.near(point, self.reach if within is None else within, mask):
+                where = self.line[j].project(point)
+                near = self.line[j].interpolate(where)
+                v = np.array([near.x - point.x, near.y - point.y])
+                far = np.hypot(*v)
+                if (j != i and far > 0.3 and abs(v @ along) < 0.35 * far
+                        and abs(heading(self.line[j], where, 3.0) @ along) > 0.94):
+                    found.append((far, int(j), 1 if along[0] * v[1] - along[1] * v[0] > 0 else -1))
+            out.append(min(found, default=None))
+        return out
 
     def through_building(self, line, most: float = 1.0) -> bool:
         """``line`` runs inside a building for more than ``most`` metres."""

@@ -126,7 +126,10 @@ walked on both sides, and the missing ends of the sidewalks if ``fill_sidewalks`
 (`walkscape.from_osm._cleaning`): of two lines for one path one stays; roads that go on only as
 motorways, slip roads or long tunnels go; so do the rings of the roundabouts, with a way round in
 their place; what is left in the junctions and the short dead ends go; what ends in nothing is
-joined to the line in front, at a crossing first of all; and the crumbs joined to nothing go.
+joined to the line in front, at a crossing first of all; and the crumbs joined to nothing go. Then the
+crossings of the map are drawn from walkway to walkway, and the pieces of road they make useless go.
+With ``draw_sidewalks``, the residential streets that have their sidewalks only in the tags give way,
+at the very end, to a line on each side.
 
 Every run reports what each step removed and kept and
 what is left (``attrs["sidewalk_report"]``): the roads tagged ``separate`` that
@@ -369,8 +372,8 @@ SIDE_STATES = ("walkway", "no", "attached", "missing", "open")
 REMOVAL_STEPS = ("plain_cycleway", "tunnel", "tagged", "main_carriageway", "side_road",
                  "dual_carriageway", "sides", "unevidenced", "between_removed", "walked_sides",
                  "junction", "stub", "detached_outline", "doubled_line", "bridge",
-                 "underpass_ramp", "motor_only", "roundabout", "walkway_stub",
-                 "crossing_to_nothing", "detached")
+                 "underpass_ramp", "motor_only", "slip_road", "elevator", "roundabout", "walkway_stub",
+                 "crossing_to_nothing", "detached", "drawn_sidewalks")
 UNEVIDENCED_POLICIES = ("keep", "remove")
 # Values of ``kept_by``: why a line is in the network that the rules or the filter would leave out.
 # Lines of OSM first: ``side_road_parking``, a parking aisle that is a side road;
@@ -387,9 +390,11 @@ KEPT_AS_DRAWN = ("side_road_parking", "side_road_service", "parking_sidewalk", "
                  "closes_ring", "reaches_walkway")
 # Then the lines that are added (``docs/osm_manual.md``, sections 4.2, 6, 7.1 and 9): drawn lines
 # carried on (``crossing_link``, ``sidewalk_link`` and, only with ``fill_sidewalks``,
-# ``sidewalk_fill``) and links.
+# ``sidewalk_fill``) and links; last, only with ``draw_sidewalks``, what stands for the sidewalks
+# that are only in the tags of a road (``drawn_sidewalk``, ``drawn_crossing``).
 LINKS = ("crossing_link", "sidewalk_link", "sidewalk_fill", "area_link", "ring_link", "corner_link",
-         "end_link", "road_link", "gap_link", "crossing_point_link")
+         "end_link", "road_link", "gap_link", "crossing_point_link", "drawn_sidewalk",
+         "drawn_crossing")
 KEPT_BY = KEPT_AS_DRAWN + LINKS
 
 # Road classes from the most to the least important; ``*_link`` takes its parent's rank.
@@ -3435,6 +3440,7 @@ def pedestrian_osm_status(
     unevidenced_tertiary: str = "keep",
     square_name_patterns: Iterable[str] = SQUARE_NAME_PATTERNS,
     fill_sidewalks: bool = False,
+    draw_sidewalks: bool = False,
     crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None,
     area: Any = None,
 ) -> gpd.GeoDataFrame:
@@ -3473,6 +3479,11 @@ def pedestrian_osm_status(
     (:func:`_missing_sidewalks`), after the crossings of step 2: the lines added have
     ``kept_by="sidewalk_fill"``. They are deduced, not in OSM.
 
+    With ``draw_sidewalks``, off by default, a residential street tagged as having a sidewalk on both
+    sides, with nothing drawn beside it, gives way at the end to a line on each side
+    (`walkscape.from_osm._drawn`): ``removed_by="drawn_sidewalks"`` for the street,
+    ``kept_by="drawn_sidewalk"`` and ``"drawn_crossing"`` for the lines. They are deduced too.
+
     With ``sidewalk_policy="centrelines"`` there are no rules and the filter drops the
     ``footway=sidewalk`` ways instead: one line per street, the road centreline.
 
@@ -3491,6 +3502,8 @@ def pedestrian_osm_status(
                          f"not {sidewalk_policy!r}")
     if fill_sidewalks and sidewalk_policy != "sidewalks":
         raise ValueError('fill_sidewalks needs sidewalk_policy="sidewalks"')
+    if draw_sidewalks and sidewalk_policy != "sidewalks":
+        raise ValueError('draw_sidewalks needs sidewalk_policy="sidewalks"')
     lines = _with_area_rings(highways_gdf)
     if sidewalk_policy == "sidewalks" and not lines.empty:
         lines["tagged_cycleway"] = _tagged_cycleways(lines)
@@ -3565,7 +3578,8 @@ def pedestrian_osm_status(
             out[mark] = work[mark].to_numpy()
         out, _ = _link_areas(out, geometries, read["sidewalk_limits"]["attached"])
         from ._cleaning import finish  # it needs this module
-        out, geometries = finish(out, buildings, read["sidewalk_limits"]["walked"], crossings, area)
+        out, geometries = finish(out, buildings, read["sidewalk_limits"]["walked"], crossings, area,
+                                 draw_sidewalks)
         link = np.isin(out["kept_by"].to_numpy(object).astype(str), LINKS)
         walkable = out["walkable"].fillna(False).to_numpy(dtype=bool) | link
         lengths = shapely.length(geometries)
@@ -3597,7 +3611,7 @@ def pedestrian_osm_features(
     """The lines of the pedestrian network (:func:`pedestrian_osm_status`), with their tags,
     ``ped``, ``removed_by`` and ``kept_by``. ``rules`` go to :func:`pedestrian_osm_status`
     (``carriageways``, ``offset``, ``unevidenced_major``, ``unevidenced_tertiary``,
-    ``square_name_patterns``, ``fill_sidewalks``, ``crossings``, ``area``)."""
+    ``square_name_patterns``, ``fill_sidewalks``, ``draw_sidewalks``, ``crossings``, ``area``)."""
     status = pedestrian_osm_status(highways_gdf, buildings, sidewalk_policy, **rules)
     drop = (set(_STATUS_COLUMNS) - {"removed_by", "kept_by"}) | {"line_class", "in_network",
                                                                  "area_ring"}

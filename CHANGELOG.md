@@ -5,6 +5,19 @@ version heading when one is cut.
 
 ## Unreleased
 
+### 2026-12-28 — crossings at the end, and sidewalks drawn from the tags
+
+- **`draw_sidewalks`**, a new option of `pedestrian_osm_status`, `pedestrian_osm_features` and the network
+  functions, off by default: a `residential` street with `sidewalk=both` and nothing drawn beside it gives
+  way to a line on each side, at the distance its houses suggest, with corners and crossings
+  (`drawn_sidewalks`, `drawn_sidewalk`, `drawn_crossing`). They are deduced, not mapped.
+- **A last round of steps on the crossings** (`docs/osm_manual.md`, section 7.4): crossings marked as points
+  are drawn between the two sidewalks, along the street that is crossed with them; the pieces of road
+  they make useless go; crossings drawn too short are carried on; traffic islands are crossed.
+- **Slip roads with no sidewalk of their own and elevators go** (`slip_road`, `elevator`), and so does a
+  `service` road with a walkway along 90 % of one side.
+- **A `foot=no` cycleway takes a road's place** also where the only sidewalk of the road is on the other side.
+
 ### 2026-12-27 — roundabouts, junctions, links: the network ends in one piece
 
 - **A new last stage** (`walkscape.from_osm._cleaning`) works on the network the road rules leave, a step at
