@@ -1,5 +1,6 @@
 """Cycleways with the network in one piece: the ones people need to walk on come back, the ones that
 only repeat a walkway or run in the middle of a street go (``docs/osm_manual.md``, section 7.4)."""
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -31,8 +32,9 @@ def walkways(net: Lines) -> np.ndarray:
 
 
 def carriageways(net: Lines) -> np.ndarray:
-    return net.road & net.ok & net.ground & np.isin(
-        net.highway, list(ROAD_HIGHWAYS - _NO_CARRIAGEWAY))
+    return (
+        net.road & net.ok & net.ground & np.isin(net.highway, list(ROAD_HIGHWAYS - _NO_CARRIAGEWAY))
+    )
 
 
 def _closed(net: Lines) -> np.ndarray:
@@ -50,9 +52,19 @@ def _in_the_middle(net: Lines, i: int, roads: np.ndarray) -> bool:
     for name in {net.name[b[1]] for b in first if b} - {""}:
         same = roads & (net.name == name)
         sides = [net.beside(int(i), same, far, step, side=s) for s in (1, -1)]
-        if np.mean([a is not None and b is not None and not net.through_building(
-                shapely.shortest_line(net.line[a[1]], net.line[b[1]]))
-                for a, b in zip(*sides, strict=True)]) >= 0.5:
+        if (
+            np.mean(
+                [
+                    a is not None
+                    and b is not None
+                    and not net.through_building(
+                        shapely.shortest_line(net.line[a[1]], net.line[b[1]])
+                    )
+                    for a, b in zip(*sides, strict=True)
+                ]
+            )
+            >= 0.5
+        ):
             return True
     return False
 
@@ -61,8 +73,13 @@ def services_with_sidewalks(net: Lines) -> None:
     """A service road with sidewalks in its tags that went because of a cycleway between it and the
     carriageway comes back, and the cycleway goes: it is the side of neither."""
     roads, foot, cycle = carriageways(net), walkways(net), cycleways(net) & net.on
-    away = (net.ok & net.ground & ~net.on & (net.highway == "service")
-            & ((net.left == "attached") | (net.right == "attached")))
+    away = (
+        net.ok
+        & net.ground
+        & ~net.on
+        & (net.highway == "service")
+        & ((net.left == "attached") | (net.right == "attached"))
+    )
     back, out = [], set()
     for i in map(int, np.flatnonzero(away & (net.gone_for == "walked_sides"))):
         near = net.beside(i, cycle)
@@ -76,8 +93,13 @@ def services_with_sidewalks(net: Lines) -> None:
     stubs, nodes = away & (net.gone_for == "stub"), set(net.node[back].ravel().tolist())
     more = back
     while more:
-        more = [int(i) for i in np.flatnonzero(stubs) if nodes & set(net.node[i].tolist())
-                and net.share(i, cycle) >= 0.5 and net.share(i, foot) < 0.5]
+        more = [
+            int(i)
+            for i in np.flatnonzero(stubs)
+            if nodes & set(net.node[i].tolist())
+            and net.share(i, cycle) >= 0.5
+            and net.share(i, foot) < 0.5
+        ]
         stubs[more] = False
         back = back + more
         nodes |= set(net.node[more].ravel().tolist())
@@ -91,19 +113,24 @@ def services_with_sidewalks(net: Lines) -> None:
     net.tie(np.array(back))
 
 
-def _chains(net: Lines, spare: np.ndarray, ends: np.ndarray) -> Iterator[tuple[list[int], list[int]]]:
+def _chains(
+    net: Lines, spare: np.ndarray, ends: np.ndarray
+) -> Iterator[tuple[list[int], list[int]]]:
     """The lines in ``spare`` in chains between two places where the network touches them (``ends``, by
     node) or they fork: the lines, and the nodes at the tips."""
     many = net.degree(spare, False)
     graph = nx.MultiGraph()
     for i in map(int, np.flatnonzero(spare)):
         # There the chain ends: a node of its own for each line.
-        graph.add_edge(*[(int(n), i) if ends[n] or many[n] != 2 else (int(n), -1)
-                         for n in net.node[i]], row=i)
+        graph.add_edge(
+            *[(int(n), i) if ends[n] or many[n] != 2 else (int(n), -1) for n in net.node[i]], row=i
+        )
     for part in nx.connected_components(graph):
         own = graph.subgraph(part)
-        yield (sorted({d["row"] for *_, d in own.edges(data=True)}),
-               [n[0] for n in own if own.degree(n) == 1])
+        yield (
+            sorted({d["row"] for *_, d in own.edges(data=True)}),
+            [n[0] for n in own if own.degree(n) == 1],
+        )
 
 
 def cycleways_that_join(net: Lines) -> None:
@@ -127,11 +154,16 @@ def cycleways_that_join(net: Lines) -> None:
         else:
             whole = shapely.union_all(net.line[rows])
             marked = len(net.crossings) and shapely.dwithin(net.crossings, whole, 1.0).any()
-            if not marked and walk(graph, {tips[0]: 0.0}, {tips[1]: 0.0},
-                                   2 * length + OFFSET) < np.inf:
+            if (
+                not marked
+                and walk(graph, {tips[0]: 0.0}, {tips[1]: 0.0}, 2 * length + OFFSET) < np.inf
+            ):
                 continue
-            links += [int(j) for j in net.near(whole, OFFSET, ours)
-                      if net.line[j].hausdorff_distance(whole) < OFFSET]
+            links += [
+                int(j)
+                for j in net.near(whole, OFFSET, ours)
+                if net.line[j].hausdorff_distance(whole) < OFFSET
+            ]
         back += rows
     net.put_back(back, "joins_network")
     net.take_out(links, "useless_link")
@@ -151,8 +183,11 @@ def loose_cycleways(net: Lines) -> None:
         found = None
         for at in np.arange(0.0, line.length + 0.5, 0.5):
             point = line.interpolate(min(at, line.length))
-            near = [(net.line[k].distance(point), int(k)) for k in
-                    net.near(point, _links.END_BESIDE + 1.5, walkway) if k != i]
+            near = [
+                (net.line[k].distance(point), int(k))
+                for k in net.near(point, _links.END_BESIDE + 1.5, walkway)
+                if k != i
+            ]
             if not near or gone + at > most:
                 if found:
                     break
@@ -196,8 +231,11 @@ def middle_cycleways(net: Lines) -> None:
     roads = carriageways(net)
     # ``segregated`` is only on ways shared with walkers: a word on walking too.
     silent = (net.foot_tag == "") & ~np.isin(net.segregated, ["yes", "no"])
-    rows = [int(i) for i in np.flatnonzero(cycleways(net) & net.on & silent & (net.length > 5))
-            if _in_the_middle(net, i, roads)]
+    rows = [
+        int(i)
+        for i in np.flatnonzero(cycleways(net) & net.on & silent & (net.length > 5))
+        if _in_the_middle(net, i, roads)
+    ]
     side = net.on & net.ok & (net.link == "")
     side[rows] = False
     out = []
@@ -213,11 +251,19 @@ def doubled_by_walkways(net: Lines) -> None:
     in its tags with no carriageway beside it: that is a path of a park, unless it is there to cross
     a street, where the crossing beside it is enough."""
     foot, roads = walkways(net), carriageways(net)
-    rows = [int(i) for i in np.flatnonzero(cycleways(net) & net.on)
-            if net.share(i, foot, OFFSET, step=3.0) >= 0.5]
+    rows = [
+        int(i)
+        for i in np.flatnonzero(cycleways(net) & net.on)
+        if net.share(i, foot, OFFSET, step=3.0) >= 0.5
+    ]
     park = np.zeros(len(net.line), dtype=bool)
-    park[[i for i in rows if net.foot_tag[i] in ("yes", "designated", "permissive")
-          and net.share(i, roads) < 0.5]] = True
+    park[
+        [
+            i
+            for i in rows
+            if net.foot_tag[i] in ("yes", "designated", "permissive") and net.share(i, roads) < 0.5
+        ]
+    ] = True
     part = net.parts(park)[net.node[:, 0]]
     for own in np.unique(part[park]):
         run = np.flatnonzero(park & (part == own))
@@ -253,12 +299,18 @@ def _spare(net: Lines, rows: list[int], reason: str, loose: bool = False) -> Non
         own = nx.MultiGraph([edge(i) for i in group])
         graph.remove_edges_from([edge(i) for i in group])
         ends = [n for n in own if graph.degree(n)]
-        fine = bool(ends) and (loose or all(
-            len(net.near(shapely.Point(net.point[n]), OFFSET, foot)) for n in own
-            if own.degree(n) == 1 and not graph.degree(n)))
+        fine = bool(ends) and (
+            loose
+            or all(
+                len(net.near(shapely.Point(net.point[n]), OFFSET, foot))
+                for n in own
+                if own.degree(n) == 1 and not graph.degree(n)
+            )
+        )
         most = 2 * net.length[group].sum() + 4 * net.reach
-        fine = fine and set(ends) <= set(nx.single_source_dijkstra_path_length(
-            graph, ends[0], cutoff=most, weight="w"))
+        fine = fine and set(ends) <= set(
+            nx.single_source_dijkstra_path_length(graph, ends[0], cutoff=most, weight="w")
+        )
         if not fine:
             put(group)
         return fine
@@ -285,10 +337,16 @@ def tails(net: Lines, out) -> None:
     nodes = set(net.node[list(out)].ravel().tolist())
     for _ in range(6):
         ends = net.degree(net.on & net.ok)
-        more = [int(i) for i in np.flatnonzero(net.on & net.ok & ~net.road)
-                if any(int(n) in nodes and ends[n] == 1 for n in net.node[i])
-                and (net.link[i] != "" or net.length[i] <= net.reach
-                     or (net.footway[i] == "crossing" and net.length[i] <= rules.STUB_MAX_LENGTH))]
+        more = [
+            int(i)
+            for i in np.flatnonzero(net.on & net.ok & ~net.road)
+            if any(int(n) in nodes and ends[n] == 1 for n in net.node[i])
+            and (
+                net.link[i] != ""
+                or net.length[i] <= net.reach
+                or (net.footway[i] == "crossing" and net.length[i] <= rules.STUB_MAX_LENGTH)
+            )
+        ]
         if not more:
             return
         nodes |= set(net.node[more].ravel().tolist())

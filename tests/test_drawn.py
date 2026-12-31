@@ -34,8 +34,16 @@ def _houses(north=8.0, south=8.0):
 
 def _corners(near=8.0):
     """The four blocks around a crossroads."""
-    return [box(min(sx * near, sx * 1100), min(sy * near, sy * 1100),
-                max(sx * near, sx * 1100), max(sy * near, sy * 1100)) for sx in (1, -1) for sy in (1, -1)]
+    return [
+        box(
+            min(sx * near, sx * 1100),
+            min(sy * near, sy * 1100),
+            max(sx * near, sx * 1100),
+            max(sy * near, sy * 1100),
+        )
+        for sx in (1, -1)
+        for sy in (1, -1)
+    ]
 
 
 def _drawn(status, value="drawn_sidewalk"):
@@ -43,7 +51,9 @@ def _drawn(status, value="drawn_sidewalk"):
 
 
 def _heights(status):
-    return sorted({round(float(y), 1) for g in _drawn(status) for _, y in np.asarray(g.coords)[:, :2]})
+    return sorted(
+        {round(float(y), 1) for g in _drawn(status) for _, y in np.asarray(g.coords)[:, :2]}
+    )
 
 
 def test_the_road_gives_way_to_a_line_on_each_side():
@@ -60,16 +70,18 @@ def test_it_is_off_unless_asked_for_and_needs_the_sidewalks_policy():
         _run([_street()], sidewalk_policy="centrelines", draw_sidewalks=True)
 
 
-@pytest.mark.parametrize("tags", [{"highway": "tertiary"}, {"sidewalk": "right"}, {"sidewalk": "no"},
-                                  {"sidewalk": None}])
+@pytest.mark.parametrize(
+    "tags", [{"highway": "tertiary"}, {"sidewalk": "right"}, {"sidewalk": "no"}, {"sidewalk": None}]
+)
 def test_only_residential_streets_with_both_sidewalks(tags):
     status = _run([_street(**tags)], buildings=_houses(), draw_sidewalks=True)
     assert _of(status, name="Street")["in_network"].all() and not _drawn(status)
 
 
 def test_a_street_with_something_drawn_beside_it_is_left_alone():
-    status = _run([_street(), (SIDEWALK, [(-1100, 5), (1100, 5)])], buildings=_houses(),
-                  draw_sidewalks=True)
+    status = _run(
+        [_street(), (SIDEWALK, [(-1100, 5), (1100, 5)])], buildings=_houses(), draw_sidewalks=True
+    )
     assert not _drawn(status)
 
 
@@ -103,8 +115,9 @@ def test_the_corners_of_a_crossroads_meet_and_every_arm_has_a_crossing():
 
 
 def test_a_crossing_is_drawn_where_the_map_marks_it():
-    status = _run([_street(), _across()], buildings=_corners(), crossings=[(12, 0)],
-                  draw_sidewalks=True)
+    status = _run(
+        [_street(), _across()], buildings=_corners(), crossings=[(12, 0)], draw_sidewalks=True
+    )
     crossings = _drawn(status, "drawn_crossing")
     assert len(crossings) == 4
     assert min(g.distance(Point(12, 0)) for g in crossings) < 0.01
@@ -141,8 +154,13 @@ def test_a_dead_end_is_closed():
 def test_a_walkway_that_ended_on_the_road_ends_at_the_sidewalk():
     path = ({"highway": "footway"}, [(200, 0), (200, 1100)])
     status = _run([_street(), path], buildings=_houses()[1:], draw_sidewalks=True)
-    own = shapely.union_all([_here(g) for g in _of(_network(status), highway="footway").geometry
-                             if _here(g).bounds[3] > 50])
+    own = shapely.union_all(
+        [
+            _here(g)
+            for g in _of(_network(status), highway="footway").geometry
+            if _here(g).bounds[3] > 50
+        ]
+    )
     assert own.bounds[1] == pytest.approx(8 * SHARE_FALLBACK, abs=0.05)
     assert min(g.distance(own) for g in _drawn(status)) < 0.01
 

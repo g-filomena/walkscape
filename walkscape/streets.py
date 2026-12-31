@@ -15,6 +15,7 @@ sidewalks. ``street_class`` gives it back to them.
 
 Needs cityImage (`pip install walkscape[streets]`) for `label_streets` only.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -103,8 +104,12 @@ def _class_order(highway: str) -> tuple[int, bool, str]:
 
 
 def _highest_beside(
-    points: np.ndarray, street: np.ndarray, lines: np.ndarray, line_street: np.ndarray,
-    rank: np.ndarray, reach: float,
+    points: np.ndarray,
+    street: np.ndarray,
+    lines: np.ndarray,
+    line_street: np.ndarray,
+    rank: np.ndarray,
+    reach: float,
 ) -> np.ndarray:
     """For each point of a street, the position of the highest-class line of that street within
     ``reach``, the nearest of them on equal rank; -1 where there is none."""
@@ -122,8 +127,11 @@ def _highest_beside(
 
 
 def _unnamed_road_beside(
-    sidewalks: np.ndarray, roads: np.ndarray, road_class: np.ndarray,
-    max_offset: float, max_angle: float,
+    sidewalks: np.ndarray,
+    roads: np.ndarray,
+    road_class: np.ndarray,
+    max_offset: float,
+    max_angle: float,
 ) -> list[str | None]:
     """The class of the unnamed road each sidewalk runs alongside, or None: parallel to one and
     within ``max_offset`` of it at one of the three points at which a sidewalk is tested against
@@ -356,8 +364,14 @@ def street_corridors(
     of_street = np.array([r in ("sidewalk", "side_road") for r in roles], dtype=bool)
     takes = np.flatnonzero(of_street & in_osm)
     giving = np.flatnonzero(ranked & (whole_street >= 0))
-    best = _highest_beside(middle[takes], street[takes], geometries[giving],
-                           whole_street[giving], rank[giving], max_width)
+    best = _highest_beside(
+        middle[takes],
+        street[takes],
+        geometries[giving],
+        whole_street[giving],
+        rank[giving],
+        max_width,
+    )
     for i, k in zip(takes[best >= 0], giving[best[best >= 0]], strict=True):
         classes[i] = own[k]
 
@@ -365,11 +379,13 @@ def street_corridors(
     alone = np.flatnonzero(in_no_street & tagged_sidewalk[:n] & in_osm)
     here = np.flatnonzero(ranked[:n] & ~named[:n])
     lines = np.concatenate([geometries[here], unnamed_lines])
-    line_class = np.array([own[i] for i in here] + [_first_token(h) for h in unnamed_highways],
-                          dtype=object)
+    line_class = np.array(
+        [own[i] for i in here] + [_first_token(h) for h in unnamed_highways], dtype=object
+    )
     road_there = np.array([_road_rank(h) < len(ROAD_RANKS) for h in line_class], dtype=bool)
-    beside = _unnamed_road_beside(geometries[alone], lines[road_there], line_class[road_there],
-                                  max_offset, max_angle)
+    beside = _unnamed_road_beside(
+        geometries[alone], lines[road_there], line_class[road_there], max_offset, max_angle
+    )
     for i, value in zip(alone, beside, strict=True):
         classes[i] = value or classes[i]
 

@@ -3,6 +3,7 @@ where they are not. `pedestrian_network_from_osm` downloads and builds it; the r
 `walkscape.from_osm.sidewalks`, the tags and the pedestrian filter in `walkscape.from_osm._osm`.
 
 Needs cityImage (`pip install walkscape[streets]`) for the download and the network."""
+
 from ._osm import (
     buildings_from_osm,
     crossings_from_osm,

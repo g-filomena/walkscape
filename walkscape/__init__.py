@@ -5,4 +5,5 @@
 - `walkscape.streets`: the street each edge of a network belongs to, and its class;
 - `walkscape.isovists`: how open each street is.
 """
+
 __version__ = "0.7.0"

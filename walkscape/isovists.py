@@ -7,6 +7,7 @@ could stand unseen: the prospect and refuge of Fisher and Nasar (1992). `street_
 rays from points along every street and summarises each street by them; `isovist_measures`
 measures one isovist from its fan of rays.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -176,8 +177,9 @@ def _isovist_chunk(points):
     near = [[] for _ in range(len(points))]
     inside = [set() for _ in range(len(points))]
     if len(c["polygons"]):
-        for i, j in zip(*tree.query(shapely.buffer(observers, max_distance, quad_segs=2)),
-                        strict=True):
+        for i, j in zip(
+            *tree.query(shapely.buffer(observers, max_distance, quad_segs=2)), strict=True
+        ):
             near[i].append(j)
         for i, j in zip(*tree.query(observers, predicate="within"), strict=True):
             inside[i].add(j)

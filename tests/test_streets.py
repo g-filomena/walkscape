@@ -278,20 +278,24 @@ def test_a_corso_has_the_class_of_the_carriageway_left_out_of_the_network():
 
 def test_a_parallel_street_of_another_name_keeps_its_class():
     corso, via = [(0, 0), (400, 0)], [(0, 30), (400, 30)]
-    edges = _edges([
-        _row("residential", "Via Artisti", via),
-        _sidewalk([(0, 36), (400, 36)]),
-    ])
+    edges = _edges(
+        [
+            _row("residential", "Via Artisti", via),
+            _sidewalk([(0, 36), (400, 36)]),
+        ]
+    )
     result = street_corridors(edges, reference_roads=_edges([_row("primary", "Corso Po", corso)]))
 
     assert list(result.street_class) == ["residential", "residential"]
 
 
 def test_each_stretch_has_the_class_the_street_has_there():
-    roads = _edges([
-        _row("primary", "Via Nizza", [(0, 0), (300, 0)]),
-        _row("residential", "Via Nizza", [(300, 0), (600, 0)]),
-    ])
+    roads = _edges(
+        [
+            _row("primary", "Via Nizza", [(0, 0), (300, 0)]),
+            _row("residential", "Via Nizza", [(300, 0), (600, 0)]),
+        ]
+    )
     edges = _edges([_sidewalk([(0, 8), (300, 8)]), _sidewalk([(300, 8), (600, 8)])])
     result = street_corridors(edges, reference_roads=roads)
 
@@ -301,10 +305,12 @@ def test_each_stretch_has_the_class_the_street_has_there():
 
 def test_a_walkway_of_the_street_gives_no_class():
     # label_streets passes the walkways left out too: beside this sidewalk there is only one.
-    roads = _edges([
-        _row("residential", "Via Po", [(0, 0), (100, 0)]),
-        _row("pedestrian", "Via Po", [(100, 0), (400, 0)]),
-    ])
+    roads = _edges(
+        [
+            _row("residential", "Via Po", [(0, 0), (100, 0)]),
+            _row("pedestrian", "Via Po", [(100, 0), (400, 0)]),
+        ]
+    )
     result = street_corridors(_edges([_sidewalk([(200, 8), (400, 8)])]), reference_roads=roads)
 
     assert list(result.street_role) == ["sidewalk"]
@@ -312,22 +318,28 @@ def test_a_walkway_of_the_street_gives_no_class():
 
 
 def test_on_equal_rank_the_nearest_road_gives_the_class():
-    roads = _edges([
-        _row("primary", "Corso Moncalieri", [(0, 0), (300, 0)]),
-        _row("primary_link", "Corso Moncalieri", [(0, 20), (300, 20)]),
-    ])
+    roads = _edges(
+        [
+            _row("primary", "Corso Moncalieri", [(0, 0), (300, 0)]),
+            _row("primary_link", "Corso Moncalieri", [(0, 20), (300, 20)]),
+        ]
+    )
     edges = _edges([_sidewalk([(0, 27), (300, 27)]), _sidewalk([(0, -7), (300, -7)])])
 
     assert list(street_corridors(edges, reference_roads=roads).street_class) == [
-        "primary_link", "primary"]
+        "primary_link",
+        "primary",
+    ]
 
 
 def test_a_side_road_of_a_higher_class_than_the_roads_beside_it_keeps_its_own():
     # A side road of the primary along its first stretch; at its midpoint only a service road.
-    roads = _edges([
-        _row("primary", "Corso Unione", [(0, 20), (100, 20)]),
-        _row("service", "Corso Unione", [(0, -15), (400, -15)]),
-    ])
+    roads = _edges(
+        [
+            _row("primary", "Corso Unione", [(0, 20), (100, 20)]),
+            _row("service", "Corso Unione", [(0, -15), (400, -15)]),
+        ]
+    )
     edges = _edges([_row("tertiary", "Corso Unione", [(0, 0), (400, 0)])])
     result = street_corridors(edges, reference_roads=roads)
 
@@ -338,13 +350,15 @@ def test_a_side_road_of_a_higher_class_than_the_roads_beside_it_keeps_its_own():
 def test_a_crossing_and_an_artificial_link_keep_their_highway():
     # Beside a primary: along it, between its two sidewalks, and a link, as a sidewalk would be.
     roads = _edges([_row("primary", "Corso Regina", [(0, 0), (400, 0)])])
-    edges = _edges([
-        _sidewalk([(0, 8), (200, 8)]),
-        _crossing([(200, 8), (210, 8)]),
-        _crossing([(200, 8), (200, -8)]),
-        _row("footway", None, [(210, 8), (225, 8)]),
-        _row("footway", None, [(225, 8), (240, 8)]),
-    ]).assign(kept_by=[None, None, "crossing_link", "area_link", None])
+    edges = _edges(
+        [
+            _sidewalk([(0, 8), (200, 8)]),
+            _crossing([(200, 8), (210, 8)]),
+            _crossing([(200, 8), (200, -8)]),
+            _row("footway", None, [(210, 8), (225, 8)]),
+            _row("footway", None, [(225, 8), (240, 8)]),
+        ]
+    ).assign(kept_by=[None, None, "crossing_link", "area_link", None])
     result = street_corridors(edges, reference_roads=roads)
 
     assert list(result.street_class) == ["primary", "footway", "footway", "footway", "primary"]
@@ -355,16 +369,26 @@ def test_a_crossing_and_an_artificial_link_keep_their_highway():
 @pytest.mark.parametrize("kept_by", sorted(ADDED_LINKS))
 def test_no_added_link_takes_the_class_of_the_street(kept_by):
     roads = _edges([_row("primary", "Corso Regina", [(0, 0), (400, 0)])])
-    edges = _edges([_sidewalk([(0, 8), (200, 8)]), _row("footway", None, [(200, 8), (215, 8)]),
-                    _sidewalk([(215, 8), (400, 8)])]).assign(kept_by=[None, kept_by, None])
+    edges = _edges(
+        [
+            _sidewalk([(0, 8), (200, 8)]),
+            _row("footway", None, [(200, 8), (215, 8)]),
+            _sidewalk([(215, 8), (400, 8)]),
+        ]
+    ).assign(kept_by=[None, kept_by, None])
     result = street_corridors(edges, reference_roads=roads)
     assert list(result.street_class) == ["primary", "footway", "primary"]
 
 
 def test_a_crossing_and_an_artificial_link_beside_an_unnamed_road_keep_their_highway():
     road = _edges([_row("tertiary", None, [(0, 0), (300, 0)])])
-    edges = _edges([_sidewalk([(50, 6), (100, 6)]), _crossing([(100, 6), (110, 6)]),
-                    _sidewalk([(110, 6), (160, 6)])])
+    edges = _edges(
+        [
+            _sidewalk([(50, 6), (100, 6)]),
+            _crossing([(100, 6), (110, 6)]),
+            _sidewalk([(110, 6), (160, 6)]),
+        ]
+    )
     result = street_corridors(edges.assign(kept_by=["area_link", None, None]), reference_roads=road)
 
     assert list(result.street_class) == ["footway", "footway", "tertiary"]
@@ -374,10 +398,12 @@ def test_a_crossing_and_an_artificial_link_beside_an_unnamed_road_keep_their_hig
 def test_a_sidewalk_along_an_unnamed_road_has_its_class_and_no_street(in_network):
     # The road is cut in three: each piece is beside one of the three points.
     road = [_row("tertiary", None, [(a, 0), (a + 100, 0)]) for a in (0, 100, 200)]
-    walkways = [_sidewalk([(0, 6), (300, 6)]),
-                _row("path", None, [(0, -6), (300, -6)]),    # not a sidewalk
-                _sidewalk([(0, 27), (300, 27)]),             # too far
-                _sidewalk([(150, 6), (150, 24)])]            # not parallel
+    walkways = [
+        _sidewalk([(0, 6), (300, 6)]),
+        _row("path", None, [(0, -6), (300, -6)]),  # not a sidewalk
+        _sidewalk([(0, 27), (300, 27)]),  # too far
+        _sidewalk([(150, 6), (150, 24)]),
+    ]  # not parallel
     if in_network:
         result = street_corridors(_edges(walkways + road)).iloc[:4]
     else:
@@ -391,20 +417,30 @@ def test_a_sidewalk_along_an_unnamed_road_has_its_class_and_no_street(in_network
 
 def test_a_sidewalk_along_two_unnamed_roads_has_the_class_of_most_of_its_length():
     # One point beside the service road, nearer; two beside the pieces of the tertiary.
-    roads = _edges([_row("service", None, [(0, 4), (100, 4)]),
-                    _row("tertiary", None, [(100, 0), (200, 0)]),
-                    _row("tertiary", None, [(200, 0), (300, 0)])])
+    roads = _edges(
+        [
+            _row("service", None, [(0, 4), (100, 4)]),
+            _row("tertiary", None, [(100, 0), (200, 0)]),
+            _row("tertiary", None, [(200, 0), (300, 0)]),
+        ]
+    )
     edges = _edges([_sidewalk([(0, 8), (300, 8)]), _sidewalk([(-200, 8), (80, 8)])])
 
     # The second runs along the service road at one of the three points: one is enough.
     assert list(street_corridors(edges, reference_roads=roads).street_class) == [
-        "tertiary", "service"]
+        "tertiary",
+        "service",
+    ]
 
 
 def test_an_unnamed_road_changes_nothing_for_a_sidewalk_of_a_street():
     # Nearer than the street, and of a higher class.
-    roads = _edges([_row("residential", "Via Po", [(0, 0), (300, 0)]),
-                    _row("primary", None, [(0, 12), (300, 12)])])
+    roads = _edges(
+        [
+            _row("residential", "Via Po", [(0, 0), (300, 0)]),
+            _row("primary", None, [(0, 12), (300, 12)]),
+        ]
+    )
     result = street_corridors(_edges([_sidewalk([(0, 8), (300, 8)])]), reference_roads=roads)
 
     assert list(result.street_name) == ["Via Po"]
@@ -425,14 +461,20 @@ def test_a_labelled_network_has_the_class_of_the_corso_it_left_out():
 
     name = "Corso Regina"
     walk = {"highway": "footway", "footway": "sidewalk"}
-    rows = [({"highway": "primary", "name": name}, [(0, 0), (200, 0), (400, 0)]),
-            ({"highway": "residential", "name": name}, [(0, 17), (200, 17), (400, 17)]),
-            ({"highway": "residential", "name": name}, [(0, -17), (200, -17), (400, -17)]),
-            (walk, [(0, 25), (200, 25), (400, 25)]), (walk, [(0, -25), (200, -25), (400, -25)]),
-            ({"highway": "footway", "footway": "crossing"},
-             [(200, -25), (200, -17), (200, 0), (200, 17), (200, 25)])]
-    features = gpd.GeoDataFrame([tags for tags, _ in rows],
-                                geometry=[LineString(c) for _, c in rows], crs=CRS)
+    rows = [
+        ({"highway": "primary", "name": name}, [(0, 0), (200, 0), (400, 0)]),
+        ({"highway": "residential", "name": name}, [(0, 17), (200, 17), (400, 17)]),
+        ({"highway": "residential", "name": name}, [(0, -17), (200, -17), (400, -17)]),
+        (walk, [(0, 25), (200, 25), (400, 25)]),
+        (walk, [(0, -25), (200, -25), (400, -25)]),
+        (
+            {"highway": "footway", "footway": "crossing"},
+            [(200, -25), (200, -17), (200, 0), (200, 17), (200, 25)],
+        ),
+    ]
+    features = gpd.GeoDataFrame(
+        [tags for tags, _ in rows], geometry=[LineString(c) for _, c in rows], crs=CRS
+    )
     _, edges = pedestrian_network_from_osm_features(features, NO_BUILDINGS, CRS)
     labelled = label_streets(edges, features, NO_BUILDINGS)
 

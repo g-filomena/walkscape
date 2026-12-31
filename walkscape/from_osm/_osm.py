@@ -3,6 +3,7 @@
 Shared by `streets`, `sidewalks` and `isovists`. The tag helpers and the filter are copied
 rather than imported from cityImage, whose versions are private or (the filter) gone.
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -18,16 +19,39 @@ OSM_YES_VALUES = {"yes", "true", "1", "y"}
 
 # Highway classes whose edges are walking surfaces in their own right.
 WALKWAY_HIGHWAYS = {
-    "footway", "pedestrian", "path", "steps", "corridor", "track", "bridleway", "cycleway",
+    "footway",
+    "pedestrian",
+    "path",
+    "steps",
+    "corridor",
+    "track",
+    "bridleway",
+    "cycleway",
 }
 # The roads, surfaces shared with vehicles. Any other value is neither: the platform of a tram
 # stop often has the name of its street, and is no carriageway of it; an elevator, a bus stop, a
 # road that is only proposed (2026-12-25).
 ROAD_HIGHWAYS = {
-    "motorway", "trunk", "primary", "secondary", "tertiary",
-    "motorway_link", "trunk_link", "primary_link", "secondary_link", "tertiary_link",
-    "unclassified", "residential", "living_street", "service", "road",
-    "busway", "bus_guideway", "raceway", "escape", "construction",
+    "motorway",
+    "trunk",
+    "primary",
+    "secondary",
+    "tertiary",
+    "motorway_link",
+    "trunk_link",
+    "primary_link",
+    "secondary_link",
+    "tertiary_link",
+    "unclassified",
+    "residential",
+    "living_street",
+    "service",
+    "road",
+    "busway",
+    "bus_guideway",
+    "raceway",
+    "escape",
+    "construction",
 }
 
 
@@ -89,9 +113,10 @@ def _area_outlines(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
             return [set(_as_tokens(v)) for v in polygons.index.get_level_values(column)]
         return [set()] * len(polygons)
 
-    keep = [bool(h & AREA_WALKWAY_HIGHWAYS) and bool(a & OSM_YES_VALUES or "relation" in e)
-            for h, a, e in zip(tokens("highway"), tokens("area"), tokens("element"),
-                               strict=True)]
+    keep = [
+        bool(h & AREA_WALKWAY_HIGHWAYS) and bool(a & OSM_YES_VALUES or "relation" in e)
+        for h, a, e in zip(tokens("highway"), tokens("area"), tokens("element"), strict=True)
+    ]
     areas = polygons[keep].copy()
     if areas.empty:
         return lines
@@ -117,7 +142,7 @@ def _bearing_gap(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 def _require_cityimage(what: str):
     try:
         import cityImage
-    except ImportError as exc:     # pragma: no cover - depends on the environment
+    except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError(f"{what} needs cityImage: pip install 'walkscape[streets]'") from exc
     return cityImage
 
@@ -130,7 +155,13 @@ def _require_cityimage(what: str):
 
 # Never walkable.
 EXCLUDED_HIGHWAY_VALUES = {
-    "motorway", "motorway_link", "trunk", "trunk_link", "busway", "construction", "proposed",
+    "motorway",
+    "motorway_link",
+    "trunk",
+    "trunk_link",
+    "busway",
+    "construction",
+    "proposed",
     "raceway",
 }
 EXCLUDED_ACCESS_VALUES = {"private", "no"}
@@ -142,7 +173,13 @@ FOOT_NO_VALUES = {"no", "use_sidepath", "discouraged", "private"}
 SIDEWALK_EVIDENCE_VALUES = OSM_YES_VALUES | {"both", "left", "right", "separate"}
 # Walkable in their own right.
 INHERENTLY_PEDESTRIAN_HIGHWAYS = {
-    "footway", "pedestrian", "path", "steps", "corridor", "track", "bridleway",
+    "footway",
+    "pedestrian",
+    "path",
+    "steps",
+    "corridor",
+    "track",
+    "bridleway",
 }
 KEEP_REGARDLESS = {"living_street"}
 # Kept without evidence, flagged ``ped="noEvidence"``: when in doubt, people walk on them.
@@ -203,7 +240,8 @@ def _pedestrian_status(row: pd.Series | dict, drop_sidewalks: bool = False) -> s
     if highways & (INHERENTLY_PEDESTRIAN_HIGHWAYS | KEEP_REGARDLESS):
         return PED_YES
     if highways & KEEP_WITH_EVIDENCE_FLAG or (
-            "service" in highways and set(_as_tokens(row.get("service"))) & WALKABLE_SERVICE_VALUES):
+        "service" in highways and set(_as_tokens(row.get("service"))) & WALKABLE_SERVICE_VALUES
+    ):
         return PED_YES if evidence else PED_NO_EVIDENCE
     if "service" in highways and access & OPEN_ACCESS_VALUES:
         return PED_YES
@@ -227,11 +265,15 @@ def pedestrian_status(highways_gdf: gpd.GeoDataFrame, drop_sidewalks: bool = Fal
         ``"yes"`` where the tags say people may walk, ``"noEvidence"`` where nothing says they may
         not, None where the line is not walkable.
     """
-    columns = [c for c in highways_gdf.columns
-               if c in _FILTER_COLUMNS or str(c).startswith("sidewalk")]
+    columns = [
+        c for c in highways_gdf.columns if c in _FILTER_COLUMNS or str(c).startswith("sidewalk")
+    ]
     tags = _ensure_columns(pd.DataFrame(highways_gdf[columns]), _FILTER_COLUMNS)
-    return pd.Series([_pedestrian_status(row, drop_sidewalks) for row in tags.to_dict("records")],
-                     index=highways_gdf.index, dtype=object)
+    return pd.Series(
+        [_pedestrian_status(row, drop_sidewalks) for row in tags.to_dict("records")],
+        index=highways_gdf.index,
+        dtype=object,
+    )
 
 
 def highways_from_osm(
@@ -265,8 +307,9 @@ def highways_from_osm(
         One row per line, with the OSM tags, ``element`` and ``id`` as columns.
     """
     ci = _require_cityimage("highways_from_osm")
-    features = ci.features_from_osm(query, {"highway": True}, download_method=download_method,
-                                    distance=distance)
+    features = ci.features_from_osm(
+        query, {"highway": True}, download_method=download_method, distance=distance
+    )
     features = _area_outlines(features[features.geometry.notna()])
     if features.empty:
         return features
@@ -309,8 +352,9 @@ def buildings_from_osm(
         One row per building, with the OSM tags as columns.
     """
     ci = _require_cityimage("buildings_from_osm")
-    features = ci.features_from_osm(query, {"building": True}, download_method=download_method,
-                                    distance=distance)
+    features = ci.features_from_osm(
+        query, {"building": True}, download_method=download_method, distance=distance
+    )
     features = features[features.geometry.notna()]
     features = features[features.geometry.geom_type.isin({"Polygon", "MultiPolygon"})]
     if features.empty:
@@ -353,8 +397,9 @@ def crossings_from_osm(
         One row per crossing point, with the OSM tags as columns.
     """
     ci = _require_cityimage("crossings_from_osm")
-    features = ci.features_from_osm(query, {"highway": "crossing"}, download_method=download_method,
-                                    distance=distance)
+    features = ci.features_from_osm(
+        query, {"highway": "crossing"}, download_method=download_method, distance=distance
+    )
     features = features[features.geometry.notna()]
     features = features[features.geometry.geom_type.eq("Point")]
     if "crossing" in features:
@@ -374,9 +419,11 @@ def _building_polygons(buildings: gpd.GeoDataFrame, crs: Any) -> np.ndarray:
     with no walls at street level (:data:`OPEN_BUILDING_VALUES`), under the ground, or smaller
     than :data:`BUILDING_MIN_AREA`."""
     if not isinstance(buildings, (gpd.GeoDataFrame, gpd.GeoSeries)):
-        raise TypeError("buildings must be a GeoDataFrame of the area's building polygons "
-                        "(walkscape.from_osm.buildings_from_osm), "
-                        f"not {type(buildings).__name__}")
+        raise TypeError(
+            "buildings must be a GeoDataFrame of the area's building polygons "
+            "(walkscape.from_osm.buildings_from_osm), "
+            f"not {type(buildings).__name__}"
+        )
     buildings = buildings[buildings.geometry.notna()]
     if buildings.empty:
         return np.empty(0, dtype=object)
@@ -386,10 +433,14 @@ def _building_polygons(buildings: gpd.GeoDataFrame, crs: Any) -> np.ndarray:
         buildings = buildings.to_crs(crs)
     if isinstance(buildings, gpd.GeoDataFrame):
         tags = _ensure_columns(buildings, ("building", "location", "layer"))
-        kind, place, level = ([_first_token(v) or "" for v in tags[column]]
-                              for column in ("building", "location", "layer"))
-        stands = [k not in OPEN_BUILDING_VALUES and p != "underground" and not v.startswith("-")
-                  for k, p, v in zip(kind, place, level, strict=True)]
+        kind, place, level = (
+            [_first_token(v) or "" for v in tags[column]]
+            for column in ("building", "location", "layer")
+        )
+        stands = [
+            k not in OPEN_BUILDING_VALUES and p != "underground" and not v.startswith("-")
+            for k, p, v in zip(kind, place, level, strict=True)
+        ]
         buildings = buildings[np.array(stands, dtype=bool)]
     polygons = shapely.make_valid(np.asarray(buildings.geometry.values))
     return polygons[shapely.area(polygons) >= BUILDING_MIN_AREA]

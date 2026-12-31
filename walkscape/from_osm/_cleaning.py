@@ -1,5 +1,6 @@
 """From the lines the road rules leave to the final network, a step at a time
 (``docs/osm_manual.md``, stages D to I). Each step works on what the previous ones left."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -124,10 +125,14 @@ def _ground_covered(lines: np.ndarray):
     return ground.buffer(-3 * DATA_CELL)
 
 
-def finish(status: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame, reach: float,
-           crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None, area: Any = None,
-           draw_sidewalks: bool = False
-           ) -> tuple[gpd.GeoDataFrame, np.ndarray]:
+def finish(
+    status: gpd.GeoDataFrame,
+    buildings: gpd.GeoDataFrame,
+    reach: float,
+    crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None,
+    area: Any = None,
+    draw_sidewalks: bool = False,
+) -> tuple[gpd.GeoDataFrame, np.ndarray]:
     """Stages D to I on the network the road rules leave (``status``,
     :func:`walkscape.from_osm.pedestrian_osm_status`): the table with the lines cut where they meet
     and the links added, and its geometries in metres. ``reach`` is the longest distance of a
@@ -143,8 +148,11 @@ def finish(status: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame, reach: float,
         points = _in_metres(crossings, projected.crs, status.crs)
         points = points[shapely.get_type_id(points) == 0]
     lines = np.asarray(projected.geometry.values)
-    ground = (_ground_covered(lines) if area is None
-              else shapely.union_all(_in_metres(area, projected.crs, status.crs)))
+    ground = (
+        _ground_covered(lines)
+        if area is None
+        else shapely.union_all(_in_metres(area, projected.crs, status.crs))
+    )
     net = clean(Lines(projected, houses, points, reach, ground))
     if draw_sidewalks:
         _drawn.draw_sidewalks(net)

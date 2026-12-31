@@ -3,6 +3,7 @@
 :class:`Lines` holds every OSM line, in the network or not, with its tags. A link that is added is a
 line like any other, and two lines of the network are cut where they touch: how many lines meet at a
 place, which ends lead to nothing and which parts are loose are all read from the nodes."""
+
 from __future__ import annotations
 
 import heapq
@@ -20,17 +21,39 @@ from ._osm import PED_NO_EVIDENCE, _first_token
 from .sidewalks import LEVEL_GROUND, NODE_TOLERANCE, _levels, _off_street_level
 
 # The tags the steps read, as text, "" where there is none.
-TAGS = ("highway", "foot", "footway", "access", "service", "tunnel", "bridge", "junction", "oneway",
-        "layer", "indoor", "segregated", "bicycle")
+TAGS = (
+    "highway",
+    "foot",
+    "footway",
+    "access",
+    "service",
+    "tunnel",
+    "bridge",
+    "junction",
+    "oneway",
+    "layer",
+    "indoor",
+    "segregated",
+    "bicycle",
+)
 AS_WRITTEN = ("name", "id", "level", "removed_by", "kept_by", "street")
 ROUNDABOUT_TAGS = ("roundabout", "circular")
 # Why a line went, in more detail than ``removed_by`` says; what is not here has its own name there.
 DETAILS = {
-    "ring": "roundabout", "in_ring": "roundabout", "ring_tail": "roundabout",
+    "ring": "roundabout",
+    "in_ring": "roundabout",
+    "ring_tail": "roundabout",
     "beside_ring": "roundabout",
-    "centre_line": "junction", "leftover": "junction", "middle": "junction", "fork": "junction",
-    "triangle": "junction", "closed_ring": "junction", "at_sidewalk": "junction",
-    "short_piece": "stub", "past_crossing": "stub", "beside_walkway": "stub",
+    "centre_line": "junction",
+    "leftover": "junction",
+    "middle": "junction",
+    "fork": "junction",
+    "triangle": "junction",
+    "closed_ring": "junction",
+    "at_sidewalk": "junction",
+    "short_piece": "stub",
+    "past_crossing": "stub",
+    "beside_walkway": "stub",
     "drawn_apart": "tagged",
 }
 
@@ -109,8 +132,14 @@ class Lines:
     (``sidewalk_limits``, ``walked``). An end outside ``area`` is on the edge of the data: the line
     goes on, and the end leads somewhere."""
 
-    def __init__(self, status: gpd.GeoDataFrame, buildings: np.ndarray, crossings: np.ndarray,
-                 reach: float, area) -> None:
+    def __init__(
+        self,
+        status: gpd.GeoDataFrame,
+        buildings: np.ndarray,
+        crossings: np.ndarray,
+        reach: float,
+        area,
+    ) -> None:
         n = len(status)
         self.crs, self.reach, self.area = status.crs, reach, area
         self.buildings, self.crossings = buildings, crossings
@@ -122,32 +151,53 @@ class Lines:
         for tag in TAGS:
             values = status[tag] if tag in status else [None] * n
             c[tag] = np.array([_first_token(v) or "" for v in values], dtype=object)
-        c["foot_tag"] = (np.array([_first_token(v) or "" for v in status["foot in OSM"]], dtype=object)
-                         if "foot in OSM" in status else c["foot"].copy())
+        c["foot_tag"] = (
+            np.array([_first_token(v) or "" for v in status["foot in OSM"]], dtype=object)
+            if "foot in OSM" in status
+            else c["foot"].copy()
+        )
         for tag in AS_WRITTEN:
-            c[tag] = (status[tag].astype(object).where(status[tag].notna(), "").to_numpy(object).copy()
-                      if tag in status else np.full(n, "", dtype=object))
+            c[tag] = (
+                status[tag].astype(object).where(status[tag].notna(), "").to_numpy(object).copy()
+                if tag in status
+                else np.full(n, "", dtype=object)
+            )
         for mark in ("outer_cycleway", "tagged_cycleway", "by_outer_cycleway"):
-            c[mark] = (status[mark].fillna(False).astype(bool).to_numpy().copy() if mark in status
-                       else np.zeros(n, dtype=bool))
+            c[mark] = (
+                status[mark].fillna(False).astype(bool).to_numpy().copy()
+                if mark in status
+                else np.zeros(n, dtype=bool)
+            )
         c["road"] = status["line_class"].eq("road").to_numpy().copy()
         c["deck"] = _levels(status)
-        c["ground"] = ((c["deck"] == LEVEL_GROUND) & ~_off_street_level(status)
-                       & np.isin(c["indoor"].astype(str), ["", "no"])
-                       & np.array([at_street_level(v) for v in c["level"]], dtype=bool))
+        c["ground"] = (
+            (c["deck"] == LEVEL_GROUND)
+            & ~_off_street_level(status)
+            & np.isin(c["indoor"].astype(str), ["", "no"])
+            & np.array([at_street_level(v) for v in c["level"]], dtype=bool)
+        )
         c["open"] = status["ped"].notna().to_numpy().copy()
-        left, right = (status[k].astype(object).where(status[k].notna(), "").astype(str).to_numpy()
-                       for k in ("tag_left", "tag_right"))
+        left, right = (
+            status[k].astype(object).where(status[k].notna(), "").astype(str).to_numpy()
+            for k in ("tag_left", "tag_right")
+        )
         some = np.isin(left, ["attached", "separate"]) | np.isin(right, ["attached", "separate"])
-        c["paved"] = np.where(some, "yes", np.where((left == "no") & (right == "no"), "no", "")
-                              ).astype(object)
+        c["paved"] = np.where(
+            some, "yes", np.where((left == "no") & (right == "no"), "no", "")
+        ).astype(object)
         # Each side by itself, as in the tags of the road or of the one it carries on; and the outline
         # of a pedestrian area.
         for name, tag in (("left", "tag_left"), ("right", "tag_right"), ("outline", "area_ring")):
-            c[name] = (status[tag].astype(object).where(status[tag].notna(), "").to_numpy(object)
-                       if tag in status else np.full(n, "", dtype=object)).copy()
-        c["carried"] = (status["sidewalk_carried"].fillna(False).astype(bool).to_numpy().copy()
-                        if "sidewalk_carried" in status else np.zeros(n, dtype=bool))
+            c[name] = (
+                status[tag].astype(object).where(status[tag].notna(), "").to_numpy(object)
+                if tag in status
+                else np.full(n, "", dtype=object)
+            ).copy()
+        c["carried"] = (
+            status["sidewalk_carried"].fillna(False).astype(bool).to_numpy().copy()
+            if "sidewalk_carried" in status
+            else np.zeros(n, dtype=bool)
+        )
         c["on"] = status["in_network"].to_numpy(bool).copy()
         c["source"] = np.arange(n)
         for text in ("link", "out_by", "back_by"):
@@ -193,7 +243,8 @@ class Lines:
         reach = np.minimum(10.0, self.length[i] / 2)
         near_a = shapely.get_coordinates(shapely.line_interpolate_point(line[i], reach))
         near_b = shapely.get_coordinates(
-            shapely.line_interpolate_point(line[i], self.length[i] - reach))
+            shapely.line_interpolate_point(line[i], self.length[i] - reach)
+        )
         self.leave = np.full((n, 2), np.nan)
         self.leave[i, 0] = np.degrees(np.arctan2(*(near_a - xy[:m])[:, ::-1].T))
         self.leave[i, 1] = np.degrees(np.arctan2(*(near_b - xy[m:])[:, ::-1].T))
@@ -248,8 +299,14 @@ class Lines:
         found = self.tree.query(shape, predicate="intersects")
         return found[mask[found]]
 
-    def beside(self, i: int, mask: np.ndarray, within: float | None = None, step: float = 6.0,
-               side: int = 0) -> list[tuple[float, int, int] | None]:
+    def beside(
+        self,
+        i: int,
+        mask: np.ndarray,
+        within: float | None = None,
+        step: float = 6.0,
+        side: int = 0,
+    ) -> list[tuple[float, int, int] | None]:
         """At a point every ``step`` metres of line ``i``, the nearest line in ``mask`` that runs
         along it ``within`` metres (``reach``): how far, which, and on which side (1 on the left of
         the line as drawn, -1 on the right; only there, if ``side`` is given). None where there is
@@ -263,30 +320,45 @@ class Lines:
                 near = self.line[j].interpolate(where)
                 v = np.array([near.x - point.x, near.y - point.y])
                 far = np.hypot(*v)
-                if (j != i and far > 0.3 and abs(v @ along) < 0.35 * far
-                        and abs(heading(self.line[j], where, 3.0) @ along) > 0.94):
+                if (
+                    j != i
+                    and far > 0.3
+                    and abs(v @ along) < 0.35 * far
+                    and abs(heading(self.line[j], where, 3.0) @ along) > 0.94
+                ):
                     there = 1 if along[0] * v[1] - along[1] * v[0] > 0 else -1
                     if side in (0, there):
                         found.append((far, int(j), there))
             out.append(min(found, default=None))
         return out
 
-    def share(self, i: int, mask: np.ndarray, within: float | None = None, step: float = 6.0,
-              side: int = 0) -> float:
+    def share(
+        self,
+        i: int,
+        mask: np.ndarray,
+        within: float | None = None,
+        step: float = 6.0,
+        side: int = 0,
+    ) -> float:
         """The share of line ``i`` with a line in ``mask`` beside it (:meth:`beside`)."""
-        return float(np.mean([b is not None for b in self.beside(int(i), mask, within, step, side)]))
+        return float(
+            np.mean([b is not None for b in self.beside(int(i), mask, within, step, side)])
+        )
 
     def share_of(self, rows, mask: np.ndarray, within: float | None = None, **how) -> float:
         """:meth:`share` over several lines, each for its length."""
         rows = [int(i) for i in rows]
-        return float(sum(self.length[i] * self.share(i, mask, within, **how) for i in rows)
-                     / self.length[rows].sum())
+        return float(
+            sum(self.length[i] * self.share(i, mask, within, **how) for i in rows)
+            / self.length[rows].sum()
+        )
 
     def through_building(self, line, most: float = 1.0) -> bool:
         """``line`` runs inside a building for more than ``most`` metres."""
         found = self.building_tree.query(line, predicate="intersects")
         return bool(len(found)) and bool(
-            (shapely.length(shapely.intersection(line, self.buildings[found])) > most).any())
+            (shapely.length(shapely.intersection(line, self.buildings[found])) > most).any()
+        )
 
     def through_other_houses(self, line, most: float = 0.5) -> bool:
         """:meth:`through_building`, but not the ones ``line`` has an end at: a walkway under an arcade
@@ -295,14 +367,16 @@ class Lines:
         ends = shapely.points(np.array(line.coords)[[0, -1], :2])
         found = [k for k in found if not shapely.dwithin(self.buildings[k], ends, 0.1).any()]
         return bool(len(found)) and bool(
-            (shapely.length(shapely.intersection(line, self.buildings[found])) > most).any())
+            (shapely.length(shapely.intersection(line, self.buildings[found])) > most).any()
+        )
 
     # ── before and after ──────────────────────────────────────────────────────
     def mark(self) -> None:
         """Remembers the network as it is: its lines (:meth:`went`) and its loose ends."""
         self.before = self.line[self.on & self.ok].copy()
-        self.loose_before = {self._spot(n) for n in
-                             np.flatnonzero(self.degree(self.on & self.ok) == 1)}
+        self.loose_before = {
+            self._spot(n) for n in np.flatnonzero(self.degree(self.on & self.ok) == 1)
+        }
 
     def was_loose(self, node: int) -> bool:
         """The network ended in nothing at ``node`` at the last :meth:`mark` too."""
@@ -316,8 +390,15 @@ class Lines:
         """A mask: the lines of the network at the last :meth:`mark` that are no longer in it."""
         out, rows = np.zeros(len(self.line), dtype=bool), np.flatnonzero(self.ok & ~self.on)
         middle = shapely.line_interpolate_point(self.line[rows], 0.5, normalized=True)
-        out[rows[np.unique(shapely.STRtree(self.before).query(middle, predicate="dwithin",
-                                                              distance=0.05)[0])]] = True
+        out[
+            rows[
+                np.unique(
+                    shapely.STRtree(self.before).query(middle, predicate="dwithin", distance=0.05)[
+                        0
+                    ]
+                )
+            ]
+        ] = True
         return out
 
     # ── changes ───────────────────────────────────────────────────────────────
@@ -358,8 +439,9 @@ class Lines:
         if rows is None:
             r = np.flatnonzero(mine)
             nodes = np.unique(self.node[r])
-            p, b = self.tree.query(shapely.points(self.point[nodes]), predicate="dwithin",
-                                   distance=0.05)
+            p, b = self.tree.query(
+                shapely.points(self.point[nodes]), predicate="dwithin", distance=0.05
+            )
             k = mine[b] & (self.node[b, 0] != nodes[p]) & (self.node[b, 1] != nodes[p])
             first = np.full(self.nodes, -1)
             first[self.node[r, 0]] = r
@@ -376,12 +458,16 @@ class Lines:
             k = mine[b] & (a != b)
             a, b = a[k], b[k]
         cuts = defaultdict(list)
-        for i, j, shared in zip(a, b, shapely.intersection(self.line[a], self.line[b]), strict=True):
+        for i, j, shared in zip(
+            a, b, shapely.intersection(self.line[a], self.line[b]), strict=True
+        ):
             # An end 1e-10 m away is not in the intersection.
             points = points_of(shared) + [
-                end for u, v in ((i, j), (j, i))
+                end
+                for u, v in ((i, j), (j, i))
                 for end in (shapely.get_point(self.line[u], 0), shapely.get_point(self.line[u], -1))
-                if self.line[v].distance(end) < 0.05]
+                if self.line[v].distance(end) < 0.05
+            ]
             if not points:
                 points = [shapely.get_point(shapely.shortest_line(self.line[i], self.line[j]), 0)]
             for point in points:
@@ -393,8 +479,12 @@ class Lines:
 
     def add(self, links: Iterable, kept_by: str) -> None:
         """Adds ``links`` (lines) as walkways of the network, tied to all they touch."""
-        new = [part for link in links for part in shapely.get_parts(shapely.line_merge(link))
-               if part.geom_type == "LineString" and part.length > 0.05]
+        new = [
+            part
+            for link in links
+            for part in shapely.get_parts(shapely.line_merge(link))
+            if part.geom_type == "LineString" and part.length > 0.05
+        ]
         if not new:
             return
         # An end close to the end of another line goes on its node: cutting that line there would
@@ -405,15 +495,26 @@ class Lines:
             for e in (0, -1):
                 end = shapely.Point(xy[e])
                 close = [self.ends[j, f] for j in self.near(end, 0.05, mine) for f in (0, 1)]
-                close = [v for v in close
-                         if 1e-9 < np.hypot(v[0] - end.x, v[1] - end.y) <= NODE_TOLERANCE]
+                close = [
+                    v
+                    for v in close
+                    if 1e-9 < np.hypot(v[0] - end.x, v[1] - end.y) <= NODE_TOLERANCE
+                ]
                 if close and link.length > 2 * NODE_TOLERANCE:
                     xy[e] = tuple(close[0])
             new[k] = shapely.LineString(xy)
         n = len(self.line)
         self._append(new, np.zeros(len(new), dtype=int))
-        blank = {"highway": "footway", "deck": LEVEL_GROUND, "ground": True, "open": True, "on": True,
-                 "source": -1, "link": kept_by, "stays_for": kept_by}
+        blank = {
+            "highway": "footway",
+            "deck": LEVEL_GROUND,
+            "ground": True,
+            "open": True,
+            "on": True,
+            "source": -1,
+            "link": kept_by,
+            "stays_for": kept_by,
+        }
         for name, values in self.columns.items():
             values[n:] = blank.get(name, False if values.dtype == bool else "")
         self.refresh()
@@ -421,12 +522,25 @@ class Lines:
 
     def shorten(self, rest: dict[int, Any], reason: str) -> None:
         """Cuts lines down to what is left of them (``{line: geometry}``); the rest goes."""
-        where = self.cut({i: [self.line[i].project(shapely.Point(xy))
-                              for part in shapely.get_parts(shape)
-                              for xy in (part.coords[0], part.coords[-1])]
-                          for i, shape in rest.items()})
-        self.take_out([j for i, shape in rest.items() for j in where.get(i, [i])
-                       if self.line[j].interpolate(0.5, normalized=True).distance(shape) > 0.3], reason)
+        where = self.cut(
+            {
+                i: [
+                    self.line[i].project(shapely.Point(xy))
+                    for part in shapely.get_parts(shape)
+                    for xy in (part.coords[0], part.coords[-1])
+                ]
+                for i, shape in rest.items()
+            }
+        )
+        self.take_out(
+            [
+                j
+                for i, shape in rest.items()
+                for j in where.get(i, [i])
+                if self.line[j].interpolate(0.5, normalized=True).distance(shape) > 0.3
+            ],
+            reason,
+        )
 
     @staticmethod
     def _rows(rows) -> np.ndarray:
@@ -468,8 +582,10 @@ class Lines:
             values = out[column].to_numpy(copy=True)
             values[link] = blank.get(values.dtype.kind)
             out[column] = values
-        same = np.array([s >= 0 and self.line[r] is self.drawn[s]
-                         for r, s in zip(rows, source, strict=True)], dtype=bool)
+        same = np.array(
+            [s >= 0 and self.line[r] is self.drawn[s] for r, s in zip(rows, source, strict=True)],
+            dtype=bool,
+        )
         shape = np.empty(len(rows), dtype=object)
         shape[same] = np.asarray(status.geometry.values)[source[same]]
         changed = gpd.GeoSeries(self.line[rows[~same]], crs=self.crs)
@@ -501,15 +617,19 @@ class Lines:
         if not len(mine):
             return shape
         m = len(mine)
-        ends = np.concatenate([shapely.get_point(shape[mine], 0), shapely.get_point(shape[mine], -1)])
-        xy, one, point = np.unique(shapely.get_coordinates(ends), axis=0, return_index=True,
-                                   return_inverse=True)
+        ends = np.concatenate(
+            [shapely.get_point(shape[mine], 0), shapely.get_point(shape[mine], -1)]
+        )
+        xy, one, point = np.unique(
+            shapely.get_coordinates(ends), axis=0, return_index=True, return_inverse=True
+        )
         point = point.ravel()
         node = self.node[rows[mine]].T.ravel()
         metres = np.concatenate([self.ends[rows[mine], 0], self.ends[rows[mine], 1]])[one]
         # A crumb of line, with both ends at the node, joins its two points already.
-        crumb = np.flatnonzero((node[:m] == node[m:])
-                               & (self.length[rows[mine]] <= 2 * NODE_TOLERANCE))
+        crumb = np.flatnonzero(
+            (node[:m] == node[m:]) & (self.length[rows[mine]] <= 2 * NODE_TOLERANCE)
+        )
         group = components(len(xy), point[crumb], point[crumb + m])
         # The point of the first line stays where it is: one of OSM comes before a link.
         rank = np.full(len(xy), len(shape))
@@ -538,8 +658,13 @@ class Lines:
         return out
 
 
-def walk(graph: dict, start: dict[int, float], goal: dict[int, float], limit: float,
-         without: Iterable[int] = ()) -> float:
+def walk(
+    graph: dict,
+    start: dict[int, float],
+    goal: dict[int, float],
+    limit: float,
+    without: Iterable[int] = (),
+) -> float:
     """The length of the shortest way between two sets of nodes (``{node: metres more}``) over
     :meth:`Lines.graph`, infinite beyond ``limit``; never on the lines ``without``."""
     heap = [(d, n) for n, d in start.items()]

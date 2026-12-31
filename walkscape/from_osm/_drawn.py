@@ -4,6 +4,7 @@ of the road (``docs/osm_manual.md``, section 7.5).
 The road goes, and a line on each side stands for its sidewalks: they meet at the corners, and cross
 at the crossings of the map or, where it has none, from corner to corner. Everything here is deduced:
 where the houses are says how far from the road people walk."""
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -20,11 +21,31 @@ from .sidewalks import SIDEWALK_UNTAGGED_FALLBACK
 
 DRAWN_HIGHWAYS = ("residential",)
 # The streets that make a junction, and those that make a street with a sidewalk of its own beside.
-STREETS = ("trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
-           "living_street", "pedestrian")
-WITH_CARRIAGEWAY = ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
-                    "residential", "living_street", "motorway_link", "trunk_link", "primary_link",
-                    "secondary_link", "tertiary_link")
+STREETS = (
+    "trunk",
+    "primary",
+    "secondary",
+    "tertiary",
+    "unclassified",
+    "residential",
+    "living_street",
+    "pedestrian",
+)
+WITH_CARRIAGEWAY = (
+    "motorway",
+    "trunk",
+    "primary",
+    "secondary",
+    "tertiary",
+    "unclassified",
+    "residential",
+    "living_street",
+    "motorway_link",
+    "trunk_link",
+    "primary_link",
+    "secondary_link",
+    "tertiary_link",
+)
 # A street has nothing beside it, no walkway within reach nor road within ``ROAD_BESIDE`` metres,
 # over all but ``MOST_BESIDE`` of its length.
 MOST_BESIDE, ROAD_BESIDE = 0.1, 20.0
@@ -67,20 +88,27 @@ def city_shares(net: Lines) -> tuple[np.ndarray, float]:
     the road."""
     steps = len(SHARE_STEPS) - 1
     share = np.full(steps, SHARE_FALLBACK)
-    drawn = np.flatnonzero(net.ok & net.ground & (net.source >= 0) & (net.footway == "sidewalk")
-                           & (net.length > 8))
+    drawn = np.flatnonzero(
+        net.ok & net.ground & (net.source >= 0) & (net.footway == "sidewalk") & (net.length > 8)
+    )
     streets = np.flatnonzero(net.ok & net.ground & np.isin(net.highway, DRAWN_HIGHWAYS))
     if not len(drawn) or not len(streets) or not len(net.buildings):
         return share, SIDEWALK_UNTAGGED_FALLBACK
     count = np.maximum(1, net.length[drawn] // 10).astype(int)
     own = np.repeat(drawn, count)
     at = (np.arange(len(own)) - np.repeat(np.cumsum(count) - count, count) + 0.5) * (
-        net.length[own] / np.repeat(count, count))
+        net.length[own] / np.repeat(count, count)
+    )
     line = net.line[own]
     here = shapely.line_interpolate_point(line, at)
-    o, a, b = (shapely.get_coordinates(p) for p in (
-        here, shapely.line_interpolate_point(line, np.maximum(at - 2, 0)),
-        shapely.line_interpolate_point(line, np.minimum(at + 2, net.length[own]))))
+    o, a, b = (
+        shapely.get_coordinates(p)
+        for p in (
+            here,
+            shapely.line_interpolate_point(line, np.maximum(at - 2, 0)),
+            shapely.line_interpolate_point(line, np.minimum(at + 2, net.length[own])),
+        )
+    )
     v = b - a
     v /= np.maximum(np.hypot(*v.T), 1e-9)[:, None]
     aside = np.c_[-v[:, 1], v[:, 0]]
@@ -119,8 +147,11 @@ class Drawing:
         self.streets = self.on & net.road & (net.link == "") & np.isin(net.highway, STREETS)
         self.leaving = self._leaving()
         self.drawn, short = self._eligible()
-        self.front = {(i, s): self._front(i, s)
-                      for i in [*map(int, np.flatnonzero(self.drawn)), *short] for s in (1, -1)}
+        self.front = {
+            (i, s): self._front(i, s)
+            for i in [*map(int, np.flatnonzero(self.drawn)), *short]
+            for s in (1, -1)
+        }
         for i in map(int, np.flatnonzero(self.drawn)):
             if WIDE < min(self.front[i, s][0] for s in (1, -1)) < np.inf:
                 self.drawn[i] = False
@@ -130,8 +161,12 @@ class Drawing:
         # does as the street it is a piece of.
         arms = self._arms(self.drawn)
         for i in short:
-            self.drawn[i] = all(any(self.leaving[i, e] @ w < -COS45
-                                    for _, _, w in arms.get(int(net.node[i, e]), ())) for e in (0, 1))
+            self.drawn[i] = all(
+                any(
+                    self.leaving[i, e] @ w < -COS45 for _, _, w in arms.get(int(net.node[i, e]), ())
+                )
+                for e in (0, 1)
+            )
         self.arms = self._arms(self.streets)
         self.group = self._sides()
         self.offset = self._offsets()
@@ -157,16 +192,25 @@ class Drawing:
         i = np.flatnonzero(net.ok)
         far = np.minimum(6.0, net.length[i])
         for e, at in ((0, far), (1, net.length[i] - far)):
-            v = shapely.get_coordinates(shapely.line_interpolate_point(net.line[i], at)) - net.ends[i, e]
+            v = (
+                shapely.get_coordinates(shapely.line_interpolate_point(net.line[i], at))
+                - net.ends[i, e]
+            )
             out[i, e] = v / np.maximum(np.hypot(*v.T), 1e-9)[:, None]
         return out
 
     def _eligible(self) -> tuple[np.ndarray, list[int]]:
         """The streets with nothing drawn beside them, and the short pieces that have something."""
         net = self.net
-        out = (self.streets & np.isin(net.highway, DRAWN_HIGHWAYS) & (net.left == "attached")
-               & (net.right == "attached") & ~net.carried
-               & ~np.isin(net.junction, ROUNDABOUT_TAGS) & (net.length > 1))
+        out = (
+            self.streets
+            & np.isin(net.highway, DRAWN_HIGHWAYS)
+            & (net.left == "attached")
+            & (net.right == "attached")
+            & ~net.carried
+            & ~np.isin(net.junction, ROUNDABOUT_TAGS)
+            & (net.length > 1)
+        )
         crossing = net.ok & (net.source >= 0) & (net.footway == "crossing")
         walkway = net.ok & ~net.road & (net.link == "") & (net.footway != "crossing")
         roads = net.ok & net.road & np.isin(net.highway, WITH_CARRIAGEWAY)
@@ -175,8 +219,10 @@ class Drawing:
             if net.length[i] <= SHORT_PIECE and self._between_crossings(i, crossing):
                 out[i] = False
                 continue
-            beside = [np.mean([b is not None for b in net.beside(i, mask, within)])
-                      for mask, within in ((walkway, net.reach), (roads, ROAD_BESIDE))]
+            beside = [
+                np.mean([b is not None for b in net.beside(i, mask, within)])
+                for mask, within in ((walkway, net.reach), (roads, ROAD_BESIDE))
+            ]
             out[i] = max(beside) < MOST_BESIDE
             if not out[i] and net.length[i] <= net.reach:
                 short.append(i)
@@ -184,11 +230,16 @@ class Drawing:
 
     def _between_crossings(self, i: int, crossing: np.ndarray) -> bool:
         net = self.net
-        middle, u = net.line[i].interpolate(0.5, normalized=True), _unit(net.ends[i, 1] - net.ends[i, 0])
+        middle, u = (
+            net.line[i].interpolate(0.5, normalized=True),
+            _unit(net.ends[i, 1] - net.ends[i, 0]),
+        )
         o = _xy(middle)
         ray = LineString([o - _left(u) * net.reach, o + _left(u) * net.reach])
-        return any(abs(_unit(net.ends[j, 1] - net.ends[j, 0]) @ u) > 0.94
-                   for j in net.touching(ray, crossing))
+        return any(
+            abs(_unit(net.ends[j, 1] - net.ends[j, 0]) @ u) > 0.94
+            for j in net.touching(ray, crossing)
+        )
 
     # ── how far from the road ─────────────────────────────────────────────────
     def _front(self, i: int, s: int) -> tuple[float, list[float]]:
@@ -208,8 +259,9 @@ class Drawing:
             ray = LineString([_xy(p) + out * WALL_LEAST, _xy(p) + out * WIDE])
             hits = net.building_tree.query(ray, predicate="intersects")
             if len(hits):
-                seen.append(float(shapely.distance(
-                    p, shapely.intersection(net.buildings[hits], ray)).min()))
+                seen.append(
+                    float(shapely.distance(p, shapely.intersection(net.buildings[hits], ray)).min())
+                )
         return float(far.min(initial=np.inf)), seen
 
     def _arms(self, mask: np.ndarray) -> dict[int, list[tuple[int, int, np.ndarray]]]:
@@ -235,12 +287,19 @@ class Drawing:
                     if i == j or not (self.drawn[i] and self.drawn[j]) or u @ v > -0.5:
                         continue
                     for side in (1, -1):
+
                         def turned(w, side=side, v=v):
                             return (side * (_angle(w) - _angle(v))) % (2 * np.pi)
-                        if any(0 < turned(w) < turned(u)
-                               for k, (_, _, w) in enumerate(arms) if k not in (x, y)):
+
+                        if any(
+                            0 < turned(w) < turned(u)
+                            for k, (_, _, w) in enumerate(arms)
+                            if k not in (x, y)
+                        ):
                             continue
-                        first[root((i, side if e == 1 else -side))] = root((j, side if f == 0 else -side))
+                        first[root((i, side if e == 1 else -side))] = root(
+                            (j, side if f == 0 else -side)
+                        )
         return {side: root(side) for side in first}
 
     def _offsets(self) -> dict[tuple[int, int], float]:
@@ -263,27 +322,32 @@ class Drawing:
             x = nearest[side]
             if x > WIDE:
                 return usual
-            a, b = (share[min(np.searchsorted(SHARE_STEPS, d, side="right") - 1, len(share) - 1)]
-                    for d in (x, typical[side]))
+            a, b = (
+                share[min(np.searchsorted(SHARE_STEPS, d, side="right") - 1, len(share) - 1)]
+                for d in (x, typical[side])
+            )
             # Three quarters of the way to the houses, but not onto the one that stands out.
             return min(b * typical[side], max(a * x, x - 1.0))
 
         own = {side: offset(side) for side in self.group}
-        return {side: min(own[other] for other in members[root])
-                for side, root in self.group.items()}
+        return {
+            side: min(own[other] for other in members[root]) for side, root in self.group.items()
+        }
 
     # ── the ends of the sidewalks ─────────────────────────────────────────────
     def _around(self, n: int, i: int, e: int, side: int) -> list[tuple[int, int, np.ndarray]]:
         """The other arms of the junction, in the order they are met turning from (i, e) to one side:
         1 for the left of who looks out from the junction along it."""
         u = self.leaving[i, e]
-        return sorted((a for a in self.arms[n] if (a[0], a[1]) != (i, e)),
-                      key=lambda a: (side * (_angle(a[2]) - _angle(u))) % (2 * np.pi))
+        return sorted(
+            (a for a in self.arms[n] if (a[0], a[1]) != (i, e)),
+            key=lambda a: (side * (_angle(a[2]) - _angle(u))) % (2 * np.pi),
+        )
 
     def _way(self, i: int, e: int, mask: np.ndarray, far: float = 35.0):
         """The street from its end ``e``, straight on past the pieces it is cut into."""
         net = self.net
-        xy = [tuple(p[:2]) for p in net.line[i].coords][::1 if e == 0 else -1]
+        xy = [tuple(p[:2]) for p in net.line[i].coords][:: 1 if e == 0 else -1]
         n, seen = int(net.node[i, 1 - e]), {i}
         while LineString(xy).length < far:
             u = _unit(np.subtract(xy[-1], xy[-2]))
@@ -292,7 +356,7 @@ class Drawing:
                 break
             _, k, h = max(on)
             seen.add(k)
-            xy += [tuple(p[:2]) for p in net.line[k].coords][::1 if h == 0 else -1][1:]
+            xy += [tuple(p[:2]) for p in net.line[k].coords][:: 1 if h == 0 else -1][1:]
             n = int(net.node[k, 1 - h])
         return LineString(xy)
 
@@ -305,8 +369,10 @@ class Drawing:
         """How far from the junction the sidewalk meets the road ``way``, which stays."""
         p, u = self._start(n, i, e, side), self.leaving[i, e]
         ray = LineString([p - u * CORNER_REACH, p + u * CORNER_REACH])
-        met = [(abs((_xy(q) - p) @ u), way.project(q))
-               for q in points_of(shapely.intersection(ray, way))]
+        met = [
+            (abs((_xy(q) - p) @ u), way.project(q))
+            for q in points_of(shapely.intersection(ray, way))
+        ]
         return min(met)[1] if met and min(met)[1] < 30 else None
 
     def _on_road(self, n: int, i: int, e: int, side: int, j: int, f: int) -> np.ndarray | None:
@@ -320,9 +386,13 @@ class Drawing:
             if other is not None and abs(other - at) <= SAME_END:
                 at = (at + other) / 2
         point = way.interpolate(at)
-        near = [(point.distance(Point(q)), tuple(q)) for q in self.kept_nodes[
-                    self.kept_tree.query(point, predicate="dwithin", distance=NODE_REACH)]
-                if np.hypot(*(q - self.net.point[n])) > 0.5 and way.distance(Point(q)) < 0.1]
+        near = [
+            (point.distance(Point(q)), tuple(q))
+            for q in self.kept_nodes[
+                self.kept_tree.query(point, predicate="dwithin", distance=NODE_REACH)
+            ]
+            if np.hypot(*(q - self.net.point[n])) > 0.5 and way.distance(Point(q)) < 0.1
+        ]
         return np.array(min(near)[1]) if near else _xy(point)
 
     def _end(self, i: int, e: int, s: int) -> tuple[str, np.ndarray, float]:
@@ -332,9 +402,13 @@ class Drawing:
         u, side = self.leaving[i, e], s if e == 0 else -s
         p, ahead = self._start(n, i, e, side), self._around(n, i, e, side)
         if not ahead:
-            back = LineString([p + u * min(self.offset[i, s], net.length[i] / 2), p - u * net.reach])
-            met = [_one(shapely.intersection(back, net.line[j]))
-                   for j in net.touching(back, self.walkway)]
+            back = LineString(
+                [p + u * min(self.offset[i, s], net.length[i] / 2), p - u * net.reach]
+            )
+            met = [
+                _one(shapely.intersection(back, net.line[j]))
+                for j in net.touching(back, self.walkway)
+            ]
             if met:
                 q = _xy(min(met, key=lambda m: Point(p).distance(m)))
                 return "walkway", q, float((q - p) @ u)
@@ -361,15 +435,18 @@ class Drawing:
         for sides in members.values():
             whole = shapely.line_merge(shapely.union_all(self.net.line[[i for i, _ in sides]]))
             for line in shapely.get_parts(whole):
-                own = [(i, s) for i, s in sides
-                       if line.distance(self.net.line[i].interpolate(0.5, normalized=True)) < 0.01]
+                own = [
+                    (i, s)
+                    for i, s in sides
+                    if line.distance(self.net.line[i].interpolate(0.5, normalized=True)) < 0.01
+                ]
                 if own:
                     self._draw(line, own)
         for n, arms in self.arms.items():
             if len(arms) == 1 and self.drawn[arms[0][0]] and not self.net.border[n]:
                 i, e, _ = arms[0]
                 ends = [self.ends.get((i, e, s)) for s in (1, -1)]
-                if all(ends) and "open" in (ends[0][0], ends[1][0]):       # a dead end: round it
+                if all(ends) and "open" in (ends[0][0], ends[1][0]):  # a dead end: round it
                     self.sidewalks.append(LineString([ends[0][1], ends[1][1]]))
 
     def _draw(self, line, own: list[tuple[int, int]]) -> None:
@@ -377,10 +454,14 @@ class Drawing:
         net = self.net
         i, s = own[0]
         middle = net.line[i].interpolate(0.5, normalized=True)
-        same = heading(line, line.project(middle), 0.5) @ heading(
-            net.line[i], net.line[i].project(middle), 0.5) > 0
-        curve = line.offset_curve((s if same else -s) * self.offset[i, s], join_style="mitre",
-                                  mitre_limit=3.0)
+        same = (
+            heading(line, line.project(middle), 0.5)
+            @ heading(net.line[i], net.line[i].project(middle), 0.5)
+            > 0
+        )
+        curve = line.offset_curve(
+            (s if same else -s) * self.offset[i, s], join_style="mitre", mitre_limit=3.0
+        )
         curve = max(shapely.get_parts(curve), key=lambda c: c.length, default=None)
         if curve is None or curve.length < 0.5:
             return
@@ -392,8 +473,10 @@ class Drawing:
             return
         ends = []
         for p in (line.coords[0], line.coords[-1]):
-            i, e, s = min(((i, e, s) for i, s in own for e in (0, 1)),
-                          key=lambda x: np.hypot(*(net.ends[x[0], x[1]] - p[:2])))
+            i, e, s = min(
+                ((i, e, s) for i, s in own for e in (0, 1)),
+                key=lambda x: np.hypot(*(net.ends[x[0], x[1]] - p[:2])),
+            )
             end = self._end(i, e, s)
             self.ends[i, e, s] = end[:2]
             ends.append(end)
@@ -442,11 +525,18 @@ class Drawing:
         for n, arms in self.arms.items():
             stay = [a for a in arms if not self.drawn[a[0]]]
             gone = [a for a in arms if self.drawn[a[0]]]
-            if len(gone) < 2 or not stay or (
-                    len(stay) > 1 and min(a[2] @ b[2] for a in stay for b in stay) < COS60):
+            if (
+                len(gone) < 2
+                or not stay
+                or (len(stay) > 1 and min(a[2] @ b[2] for a in stay for b in stay) < COS60)
+            ):
                 continue
-            facing = [(i, e, side if e == 0 else -side) for i, e, _ in gone for side in (1, -1)
-                      if not self.drawn[self._around(n, i, e, side)[0][0]]]
+            facing = [
+                (i, e, side if e == 0 else -side)
+                for i, e, _ in gone
+                for side in (1, -1)
+                if not self.drawn[self._around(n, i, e, side)[0][0]]
+            ]
             ends = [self.ends.get(side) for side in facing]
             if len(facing) != 2 or any(end is None or end[0] != "road" for end in ends):
                 continue
@@ -482,9 +572,18 @@ class Drawing:
                 way = self._way(i, e, self.drawn, ARM_CROSSING)
                 near = substring(way, 0.0, min(ARM_CROSSING, 0.6 * way.length))
                 past_node = substring(near, 0.4, near.length)
-                there = [int(j) for j in net.near(past_node, 0.05, lines)
-                         if abs(heading(net.line[j], net.line[j].project(
-                             nearest_points(net.line[j], past_node)[0])) @ u) < COS45]
+                there = [
+                    int(j)
+                    for j in net.near(past_node, 0.05, lines)
+                    if abs(
+                        heading(
+                            net.line[j],
+                            net.line[j].project(nearest_points(net.line[j], past_node)[0]),
+                        )
+                        @ u
+                    )
+                    < COS45
+                ]
                 if there:
                     self.back += there
                     continue
@@ -493,8 +592,14 @@ class Drawing:
                     end = self.ends.get((i, e, side if e == 0 else -side))
                     if end and end[0] == "corner":
                         corners[side] = end[1]
-                points = sorted((near.project(marked[k]), k) for k in tree.query(
-                    near, predicate="dwithin", distance=0.6)) if len(marked) else []
+                points = (
+                    sorted(
+                        (near.project(marked[k]), k)
+                        for k in tree.query(near, predicate="dwithin", distance=0.6)
+                    )
+                    if len(marked)
+                    else []
+                )
                 past = max(((k - net.point[n]) @ u for k in corners.values()), default=0.0)
                 line = None
                 if points and points[0][0] > past - 0.5:
@@ -508,8 +613,11 @@ class Drawing:
     def _first(self, p: np.ndarray, v: np.ndarray, far: float = 24.0) -> np.ndarray | None:
         """The first new sidewalk met from ``p`` in direction ``v``."""
         ray, start = LineString([p + v * 0.3, p + v * far]), Point(p)
-        met = [q for k in self.drawn_tree.query(ray, predicate="intersects")
-               for q in points_of(shapely.intersection(ray, self.sidewalks[k]))]
+        met = [
+            q
+            for k in self.drawn_tree.query(ray, predicate="intersects")
+            for q in points_of(shapely.intersection(ray, self.sidewalks[k]))
+        ]
         return _xy(min(met, key=start.distance)) if met else None
 
     def _over(self, p: np.ndarray, v: np.ndarray):
@@ -519,6 +627,7 @@ class Drawing:
     def _from_corner(self, n: int, i: int, e: int, u: np.ndarray, corners: dict):
         """From corner to corner; if that is more than 5 degrees off the street it goes along, from the
         corner it reaches the other sidewalk from."""
+
         def way(side: int) -> np.ndarray:
             w = self._around(n, i, e, side)[0][2]
             return -w if abs(w @ u) <= COS45 + 0.003 else -_left(u) * side
@@ -532,8 +641,12 @@ class Drawing:
         if len(corners) < 2:
             return None
         if max(abs(_unit(corners[-side] - corners[side]) @ way(side)) for side in (1, -1)) < COS5:
-            rays = [r for side in (1, -1) for r in [ray(side)]
-                    if r is not None and Point(r.coords[-1]).distance(Point(corners[-side])) < 8]
+            rays = [
+                r
+                for side in (1, -1)
+                for r in [ray(side)]
+                if r is not None and Point(r.coords[-1]).distance(Point(corners[-side])) < 8
+            ]
             if rays:
                 return min(rays, key=lambda r: r.length)
         return LineString([corners[1], corners[-1]])
@@ -545,9 +658,17 @@ class Drawing:
         # A walkway that ended on the road, on one side of it, now ends at the sidewalk.
         left = self.on & ~self.drawn
         ends = net.degree(left)
-        loose = [(net.point[n].copy(), 2.0 + max(
-                     self.offset[j, s] for j, _ in net.at[int(n)] if self.drawn[j] for s in (1, -1)))
-                 for n in nodes if ends[n] == 1]
+        loose = [
+            (
+                net.point[n].copy(),
+                2.0
+                + max(
+                    self.offset[j, s] for j, _ in net.at[int(n)] if self.drawn[j] for s in (1, -1)
+                ),
+            )
+            for n in nodes
+            if ends[n] == 1
+        ]
         net.take_out(rows, "drawn_sidewalks")
         net.put_back(self.back, "crossing_link")
         net.add(self.sidewalks, "drawn_sidewalk")
@@ -559,8 +680,12 @@ class Drawing:
             for p, far in points:
                 for j in net.near(Point(p), 0.1, on):
                     at_p = [n for n in net.node[j] if np.hypot(*(net.point[n] - p)) < 0.1]
-                    if at_p and net.length[j] <= far and (not one_only or ends[at_p[0]] == 1) and (
-                            ends[net.other_end(j, at_p[0])] > 1):
+                    if (
+                        at_p
+                        and net.length[j] <= far
+                        and (not one_only or ends[at_p[0]] == 1)
+                        and (ends[net.other_end(j, at_p[0])] > 1)
+                    ):
                         out.append(int(j))
             net.take_out(out, "stub")
         carry_on(net)

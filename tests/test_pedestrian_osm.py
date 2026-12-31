@@ -71,11 +71,16 @@ def test_the_pedestrian_filter(tags, expected):
 
 
 def test_the_centrelines_policy_drops_the_drawn_sidewalks():
-    features = _lines([
-        ({"highway": "residential", "name": "Via Po", "sidewalk": "separate"}, [(0, 0), (200, 0)]),
-        ({"highway": "footway", "footway": "sidewalk"}, [(0, 8), (200, 8)]),
-        ({"highway": "footway", "footway": "sidewalk"}, [(0, -8), (200, -8)]),
-    ])
+    features = _lines(
+        [
+            (
+                {"highway": "residential", "name": "Via Po", "sidewalk": "separate"},
+                [(0, 0), (200, 0)],
+            ),
+            ({"highway": "footway", "footway": "sidewalk"}, [(0, 8), (200, 8)]),
+            ({"highway": "footway", "footway": "sidewalk"}, [(0, -8), (200, -8)]),
+        ]
+    )
     kept = pedestrian_osm_features(features, NO_BUILDINGS, sidewalk_policy="centrelines")
     assert list(kept["highway"]) == ["residential"]
     # The default, the sidewalks: the centreline goes.
@@ -84,18 +89,21 @@ def test_the_centrelines_policy_drops_the_drawn_sidewalks():
 
 def test_keep_both_is_gone():
     with pytest.raises(ValueError, match="sidewalk_policy"):
-        pedestrian_osm_status(_lines([({"highway": "footway"}, [(0, 0), (1, 0)])]), NO_BUILDINGS,
-                              "keep_both")
+        pedestrian_osm_status(
+            _lines([({"highway": "footway"}, [(0, 0), (1, 0)])]), NO_BUILDINGS, "keep_both"
+        )
 
 
 # ── cut at junctions ───────────────────────────────────────────────────────────
 def test_a_way_is_cut_where_another_way_shares_a_vertex():
-    features = _lines([
-        ({"highway": "residential", "id": 1}, [(0, 0), (50, 0), (100, 0)]),
-        ({"highway": "footway", "id": 2}, [(50, 0), (50, 30)]),
-        # A bridge over the road: no shared vertex, no cut.
-        ({"highway": "footway", "id": 3}, [(80, -10), (80, 10)]),
-    ])
+    features = _lines(
+        [
+            ({"highway": "residential", "id": 1}, [(0, 0), (50, 0), (100, 0)]),
+            ({"highway": "footway", "id": 2}, [(50, 0), (50, 30)]),
+            # A bridge over the road: no shared vertex, no cut.
+            ({"highway": "footway", "id": 3}, [(80, -10), (80, 10)]),
+        ]
+    )
     lines = split_at_junctions(features)
     road = lines[lines["id"] == 1]
     assert len(road) == 2
@@ -108,13 +116,15 @@ def _corso(side_tags: dict):
     """A walkable primary carriageway with a side road on each side (named alike), sidewalk
     lines outside the side roads."""
     name = {"name": "Corso Regina"}
-    return _lines([
-        ({"highway": "primary", **name}, [(0, 0), (400, 0)]),
-        ({"highway": "residential", **name, **side_tags}, [(0, 17), (400, 17)]),
-        ({"highway": "residential", **name, **side_tags}, [(0, -17), (400, -17)]),
-        ({"highway": "footway", "footway": "sidewalk"}, [(0, 25), (400, 25)]),
-        ({"highway": "footway", "footway": "sidewalk"}, [(0, -25), (400, -25)]),
-    ])
+    return _lines(
+        [
+            ({"highway": "primary", **name}, [(0, 0), (400, 0)]),
+            ({"highway": "residential", **name, **side_tags}, [(0, 17), (400, 17)]),
+            ({"highway": "residential", **name, **side_tags}, [(0, -17), (400, -17)]),
+            ({"highway": "footway", "footway": "sidewalk"}, [(0, 25), (400, 25)]),
+            ({"highway": "footway", "footway": "sidewalk"}, [(0, -25), (400, -25)]),
+        ]
+    )
 
 
 def test_a_side_road_counts_whatever_the_filter_makes_of_it():
@@ -128,11 +138,13 @@ def test_a_side_road_counts_whatever_the_filter_makes_of_it():
 def test_a_walkway_the_filter_drops_is_no_sidewalk():
     road = {"highway": "residential", "name": "Via Po", "sidewalk": "separate"}
     private = {"highway": "footway", "footway": "sidewalk", "access": "private"}
-    features = _lines([
-        (road, [(0, 0), (200, 0)]),
-        (private, [(0, 8), (200, 8)]),
-        (private, [(0, -8), (200, -8)]),
-    ])
+    features = _lines(
+        [
+            (road, [(0, 0), (200, 0)]),
+            (private, [(0, 8), (200, 8)]),
+            (private, [(0, -8), (200, -8)]),
+        ]
+    )
     status = pedestrian_osm_status(features, NO_BUILDINGS)
     # The road stays: the sidewalks beside it are not in the network.
     assert status.loc[0, "removed_by"] is None
@@ -142,21 +154,26 @@ def test_a_walkway_the_filter_drops_is_no_sidewalk():
 def test_a_walkway_the_filter_drops_still_closes_the_street():
     # F(private) between two same-name roads: they are not one street (3.4).
     name = {"name": "Corso Bolzano"}
-    features = _lines([
-        ({"highway": "tertiary", **name}, [(0, 0), (300, 0)]),
-        ({"highway": "residential", **name}, [(0, 20), (300, 20)]),
-        ({"highway": "footway", "access": "private"}, [(0, 10), (300, 10)]),
-    ])
+    features = _lines(
+        [
+            ({"highway": "tertiary", **name}, [(0, 0), (300, 0)]),
+            ({"highway": "residential", **name}, [(0, 20), (300, 20)]),
+            ({"highway": "footway", "access": "private"}, [(0, 10), (300, 10)]),
+        ]
+    )
     status = pedestrian_osm_status(features, NO_BUILDINGS, offset=45.0)
     assert status.loc[1, "street_group"] == -1 or (
-        status.loc[1, "street_group"] != status.loc[0, "street_group"])
+        status.loc[1, "street_group"] != status.loc[0, "street_group"]
+    )
 
 
 def test_the_report_counts_what_the_filter_left_out():
-    features = _lines([
-        ({"highway": "footway"}, [(0, 0), (100, 0)]),
-        ({"highway": "motorway"}, [(0, 500), (1000, 500)]),
-    ])
+    features = _lines(
+        [
+            ({"highway": "footway"}, [(0, 0), (100, 0)]),
+            ({"highway": "motorway"}, [(0, 500), (1000, 500)]),
+        ]
+    )
     report = pedestrian_osm_status(features, NO_BUILDINGS).attrs["sidewalk_report"]
     assert report["filtered_out"] == {"edges": 1, "km": 1.0}
     assert report["filtered_out_by_highway"] == {"motorway": 1.0}
@@ -170,8 +187,9 @@ def test_a_pedestrian_area_comes_as_its_outline():
 
     areas = gpd.GeoDataFrame(
         {"highway": ["pedestrian", "service", "footway"], "area": ["yes", "yes", None]},
-        geometry=[Point(0, 0).buffer(20), Point(100, 0).buffer(20),
-                  LineString([(0, 0), (10, 0)])], crs=CRS)
+        geometry=[Point(0, 0).buffer(20), Point(100, 0).buffer(20), LineString([(0, 0), (10, 0)])],
+        crs=CRS,
+    )
     lines = _area_outlines(areas)
     assert list(lines["highway"]) == ["footway", "pedestrian"]
     # A multipolygon relation is an area without area=yes.

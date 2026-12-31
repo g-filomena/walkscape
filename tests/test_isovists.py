@@ -133,7 +133,9 @@ def test_the_measures_do_not_depend_on_the_first_ray(seed):
 @pytest.mark.parametrize(("min_jump", "ratio"), [(0.0, 0.0), (2.0, 0.5), (20.0, 1.5)])
 def test_occluding_edges_are_as_defined(seed, min_jump, ratio):
     radii, hits = _fan(seed)
-    _, _, occlusions, occlusivity = isovist_measures(radii, hits, min_jump=min_jump, jump_ratio=ratio)
+    _, _, occlusions, occlusivity = isovist_measures(
+        radii, hits, min_jump=min_jump, jump_ratio=ratio
+    )
     expected, length = 0, 0.0
     for i in range(len(radii)):
         j = (i + 1) % len(radii)

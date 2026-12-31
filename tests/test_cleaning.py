@@ -32,16 +32,21 @@ def _place(shape):
 
 def _run(rows, area=WIDE, buildings=(), crossings=None, crs=CRS, **options):
     """The status of (tags, coordinates) lines, whose ends inside ``area`` lead nowhere."""
-    lines = gpd.GeoDataFrame(pd.DataFrame([tags for tags, _ in rows]),
-                             geometry=[_place(LineString(xy)) for _, xy in rows], crs=CRS)
-    houses = gpd.GeoDataFrame({"building": ["yes"] * len(buildings)},
-                              geometry=[_place(b) for b in buildings], crs=CRS)
+    lines = gpd.GeoDataFrame(
+        pd.DataFrame([tags for tags, _ in rows]),
+        geometry=[_place(LineString(xy)) for _, xy in rows],
+        crs=CRS,
+    )
+    houses = gpd.GeoDataFrame(
+        {"building": ["yes"] * len(buildings)}, geometry=[_place(b) for b in buildings], crs=CRS
+    )
     if crossings is not None:
         crossings = gpd.GeoSeries([_place(Point(p)) for p in crossings], crs=CRS)
     if area is not None:
         area = gpd.GeoSeries([_place(area)], crs=CRS)
-    status = pedestrian_osm_status(lines.to_crs(crs), houses, crossings=crossings, area=area,
-                                   **options)
+    status = pedestrian_osm_status(
+        lines.to_crs(crs), houses, crossings=crossings, area=area, **options
+    )
     assert set(status["removed_by"].dropna()) <= set(REMOVAL_STEPS)
     assert set(status["kept_by"].dropna()) <= set(KEPT_BY)
     return status
@@ -90,10 +95,16 @@ def test_components_are_those_of_a_graph():
 
 
 # ── the tags as the rules read them ────────────────────────────────────────────
-@pytest.mark.parametrize(("highway", "stays"), [
-    ("primary", True), ("secondary", True), ("tertiary", True), ("residential", False),
-    ("unclassified", False),
-])
+@pytest.mark.parametrize(
+    ("highway", "stays"),
+    [
+        ("primary", True),
+        ("secondary", True),
+        ("tertiary", True),
+        ("residential", False),
+        ("unclassified", False),
+    ],
+)
 def test_access_is_not_read_on_the_main_roads(highway, stays):
     status = _run([_long(highway, access="no"), _long(name="Other Street", y=100)])
     road = _of(status, name="Long Street")
@@ -102,11 +113,14 @@ def test_access_is_not_read_on_the_main_roads(highway, stays):
     assert set(road["access"]) == {"no"}
 
 
-@pytest.mark.parametrize(("cycleway", "road_goes"), [
-    ({}, True),
-    ({"foot": "no"}, False),
-    ({"foot": "use_sidepath"}, False),
-])
+@pytest.mark.parametrize(
+    ("cycleway", "road_goes"),
+    [
+        ({}, True),
+        ({"foot": "no"}, False),
+        ({"foot": "use_sidepath"}, False),
+    ],
+)
 def test_a_cycleway_is_the_outer_side_of_a_street(cycleway, road_goes):
     # S - C - S: a road in the middle, a side road on each side, and a cycleway beyond the
     # northern one.
@@ -130,13 +144,17 @@ def test_a_cycleway_is_the_outer_side_of_a_street(cycleway, road_goes):
 
 
 def test_a_forbidden_cycleway_does_not_take_the_place_of_a_road_with_a_sidewalk():
-    status = _run([
-        ({"highway": "primary", "name": "Avenue"}, [(-1100, 0), (1100, 0)]),
-        ({"highway": "residential", "name": "Avenue", "sidewalk": "left"},
-         [(-1100, 15), (1100, 15)]),
-        ({"highway": "residential", "name": "Avenue"}, [(1100, -15), (-1100, -15)]),
-        ({"highway": "cycleway", "foot": "no"}, [(-1100, 21), (1100, 21)]),
-    ])
+    status = _run(
+        [
+            ({"highway": "primary", "name": "Avenue"}, [(-1100, 0), (1100, 0)]),
+            (
+                {"highway": "residential", "name": "Avenue", "sidewalk": "left"},
+                [(-1100, 15), (1100, 15)],
+            ),
+            ({"highway": "residential", "name": "Avenue"}, [(1100, -15), (-1100, -15)]),
+            ({"highway": "cycleway", "foot": "no"}, [(-1100, 21), (1100, 21)]),
+        ]
+    )
     assert not _of(status, highway="cycleway")["in_network"].any()
     assert _of(status, sidewalk="left")["in_network"].all()
 
@@ -144,17 +162,20 @@ def test_a_forbidden_cycleway_does_not_take_the_place_of_a_road_with_a_sidewalk(
 @pytest.mark.parametrize(("length", "stays"), [(40, True), (90, False)])
 def test_an_underpass_stays_and_a_long_tunnel_does_not(length, stays):
     half = length / 2
-    status = _run([
-        ({"highway": "residential", "name": "Under"}, [(-1100, 0), (-half, 0)]),
-        ({"highway": "residential", "name": "Under", "tunnel": "yes"}, [(-half, 0), (half, 0)]),
-        ({"highway": "residential", "name": "Under"}, [(half, 0), (1100, 0)]),
-        # Another way, or the tunnel would go back to hold the network together.
-        ({"highway": "residential", "name": "Over"}, [(-half, 0), (0, 80), (half, 0)]),
-    ])
+    status = _run(
+        [
+            ({"highway": "residential", "name": "Under"}, [(-1100, 0), (-half, 0)]),
+            ({"highway": "residential", "name": "Under", "tunnel": "yes"}, [(-half, 0), (half, 0)]),
+            ({"highway": "residential", "name": "Under"}, [(half, 0), (1100, 0)]),
+            # Another way, or the tunnel would go back to hold the network together.
+            ({"highway": "residential", "name": "Over"}, [(-half, 0), (0, 80), (half, 0)]),
+        ]
+    )
     tunnel = _of(status, tunnel="yes")
     assert tunnel["in_network"].all() == stays
-    assert set(tunnel["kept_by" if stays else "removed_by"]) == {"short_tunnel" if stays
-                                                                 else "tunnel"}
+    assert set(tunnel["kept_by" if stays else "removed_by"]) == {
+        "short_tunnel" if stays else "tunnel"
+    }
 
 
 # ── roundabouts ────────────────────────────────────────────────────────────────
@@ -167,8 +188,11 @@ def _roundabout(radius=15.0, drawn=True, **tags):
     rows = [({"highway": "secondary", "junction": "roundabout", **tags}, ring)]
     for k, name in enumerate(("East", "North", "West", "South")):
         turn = shapely.affinity.rotate
-        arm = [LineString([(radius, 0), (1100, 0)]), LineString([(24, 8), (1100, 8)]),
-               LineString([(24, -8), (1100, -8)])]
+        arm = [
+            LineString([(radius, 0), (1100, 0)]),
+            LineString([(24, 8), (1100, 8)]),
+            LineString([(24, -8), (1100, -8)]),
+        ]
         arm = [np.round(turn(a, 90 * k, origin=(0, 0)).coords, 6) for a in arm]
         rows.append(({"highway": "secondary", "name": f"{name} Road", "sidewalk": "both"}, arm[0]))
         if drawn:
@@ -204,13 +228,17 @@ def test_no_new_line_of_a_roundabout_runs_through_a_house():
 @pytest.mark.parametrize(("length", "stays"), [(30, False), (60, True)])
 def test_a_stub_goes_up_to_its_limit(length, stays):
     # A side street that met a road which went, and stops there.
-    status = _run([
-        ({"highway": "primary", "name": "Avenue", "sidewalk": "separate"},
-         [(-1100, 0), (0, 0), (1100, 0)]),
-        (SIDEWALK, [(-1100, 7), (1100, 7)]),
-        (SIDEWALK, [(-1100, -7), (1100, -7)]),
-        ({"highway": "residential", "name": "Side"}, [(0, 0), (0, 7), (0, 7 + length)]),
-    ])
+    status = _run(
+        [
+            (
+                {"highway": "primary", "name": "Avenue", "sidewalk": "separate"},
+                [(-1100, 0), (0, 0), (1100, 0)],
+            ),
+            (SIDEWALK, [(-1100, 7), (1100, 7)]),
+            (SIDEWALK, [(-1100, -7), (1100, -7)]),
+            ({"highway": "residential", "name": "Side"}, [(0, 0), (0, 7), (0, 7 + length)]),
+        ]
+    )
     assert not _of(status, name="Avenue")["in_network"].any()
     side = _of(status, name="Side")
     beyond = side[side.geometry.centroid.y - Y0 > 7]
@@ -230,12 +258,17 @@ def test_a_marked_crossing_joins_a_road_to_the_sidewalk_on_its_side():
 
 def test_a_crossing_where_nobody_may_cross_is_not_one():
     rows = [_long(name="Street", y=0), (SIDEWALK, [(-1100, 8), (1100, 8)])]
-    lines = gpd.GeoDataFrame(pd.DataFrame([tags for tags, _ in rows]),
-                             geometry=[LineString(xy) for _, xy in rows], crs=CRS)
-    points = gpd.GeoDataFrame({"crossing": ["no", None]}, geometry=[Point(100, 0), Point(300, 0)],
-                              crs=CRS)
-    status = pedestrian_osm_status(lines, gpd.GeoDataFrame(geometry=[], crs=CRS), crossings=points,
-                                   area=WIDE)
+    lines = gpd.GeoDataFrame(
+        pd.DataFrame([tags for tags, _ in rows]),
+        geometry=[LineString(xy) for _, xy in rows],
+        crs=CRS,
+    )
+    points = gpd.GeoDataFrame(
+        {"crossing": ["no", None]}, geometry=[Point(100, 0), Point(300, 0)], crs=CRS
+    )
+    status = pedestrian_osm_status(
+        lines, gpd.GeoDataFrame(geometry=[], crs=CRS), crossings=points, area=WIDE
+    )
     link = _of(status, kept_by="crossing_point_link")
     assert [round(g.centroid.x) for g in link.geometry] == [300]
 
@@ -258,8 +291,12 @@ def test_what_reaches_the_edge_of_the_data_is_not_loose():
 # ── the table ──────────────────────────────────────────────────────────────────
 def test_two_ends_at_one_node_have_the_same_coordinates():
     # Two footways that stop 0.3 m apart are one for the rules, and one in the table.
-    status = _run([({"highway": "footway"}, [(-1100, 0), (0, 0)]),
-                   ({"highway": "footway"}, [(0.3, 0), (1100, 0)])])
+    status = _run(
+        [
+            ({"highway": "footway"}, [(-1100, 0), (0, 0)]),
+            ({"highway": "footway"}, [(0.3, 0), (1100, 0)]),
+        ]
+    )
     assert _parts(status) == 1
 
 
@@ -269,7 +306,9 @@ def test_no_end_moves_further_than_two_ends_can_be_apart():
     rows = [(path, [(-1100, 0), (0, 0)])]
     rows += [(path, [(0.4 * k, 0), (0.4 * k, 1100)]) for k in range(8)]
     status = _run(rows)
-    x = np.sort([line.coords[0][0] - X0 for line in _network(status).geometry if line.bounds[0] > X0 - 1])
+    x = np.sort(
+        [line.coords[0][0] - X0 for line in _network(status).geometry if line.bounds[0] > X0 - 1]
+    )
     assert np.abs(x - 0.4 * np.arange(8)).max() <= 0.5
 
 

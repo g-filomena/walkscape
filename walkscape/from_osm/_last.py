@@ -1,6 +1,7 @@
 """The last steps in the junctions: rings of crossings that an arcade or a missing side leaves open,
 roads whose sidewalks are drawn apart, and what the roads that went leave to be joined
 (``docs/osm_manual.md``, section 7.4)."""
+
 from __future__ import annotations
 
 import heapq
@@ -18,7 +19,7 @@ from ._doubles import road_to_junction
 from ._lines import Lines, heading, walk
 
 # The largest area a road can be walked round: a circle of 60 m of radius.
-ROUND_MAX_AREA = np.pi * _junctions.RING_MAX_RADIUS ** 2
+ROUND_MAX_AREA = np.pi * _junctions.RING_MAX_RADIUS**2
 
 
 def _streets(net: Lines) -> np.ndarray:
@@ -44,8 +45,14 @@ def _ahead(net: Lines, p: np.ndarray, v: np.ndarray, targets: np.ndarray, but=()
 def areas_over_the_crossing(net: Lines) -> None:
     """A pedestrian area left out because nothing reached it comes back where the crossings marked as
     points lead straight to it from a walkway, over one carriageway or two."""
-    away = (net.ok & ~net.road & ~net.on & net.ground & (net.outline == "outer")
-            & np.isin(net.gone_for, ["detached", "detached_outline"]))
+    away = (
+        net.ok
+        & ~net.road
+        & ~net.on
+        & net.ground
+        & (net.outline == "outer")
+        & np.isin(net.gone_for, ["detached", "detached_outline"])
+    )
     if not away.any() or not len(net.crossings):
         return
     walkway, beside = net.on & net.ok & ~net.road & net.ground, walkways(net)
@@ -82,8 +89,10 @@ def areas_over_the_crossing(net: Lines) -> None:
         if net.share_of(rows, beside, OFFSET) >= 0.5:
             continue
         ring = shapely.union_all(net.line[rows])
-        ways = [way_over(points[k], ring) for k in
-                tree.query(ring, predicate="dwithin", distance=net.reach)]
+        ways = [
+            way_over(points[k], ring)
+            for k in tree.query(ring, predicate="dwithin", distance=net.reach)
+        ]
         ways = [way for way in ways if way is not None and not net.through_building(way, 0.5)]
         if ways:
             back += rows.tolist()
@@ -95,10 +104,13 @@ def areas_over_the_crossing(net: Lines) -> None:
 # ── rings ─────────────────────────────────────────────────────────────────────
 def _arcades(net: Lines) -> np.ndarray:
     """Covered walkways at the foot of the houses."""
-    rows = np.flatnonzero(walkways(net) & ~net.ground
-                          & np.isin(net.tunnel, ["yes", "building_passage", "covered"]))
+    rows = np.flatnonzero(
+        walkways(net) & ~net.ground & np.isin(net.tunnel, ["yes", "building_passage", "covered"])
+    )
     out = np.zeros(len(net.line), dtype=bool)
-    out[[i for i in rows if net.footway[i] == "sidewalk" or net.through_building(net.line[i])]] = True
+    out[[i for i in rows if net.footway[i] == "sidewalk" or net.through_building(net.line[i])]] = (
+        True
+    )
     return out
 
 
@@ -113,10 +125,15 @@ def rings_with_arcades(net: Lines) -> None:
     out: set[int] = set()
     for face in _junctions._faces(net.line[on & ~net.road & (net.ground | arcade) & ~silent]):
         rows = net.touching(face, silent)
-        rows = rows[shapely.covered_by(net.line[rows], face.buffer(0.1))
-                    & ~shapely.covered_by(net.line[rows], face.exterior.buffer(0.5))]
-        if (len(rows) and _junctions._of_junction(net, face, on, roads, arcaded)
-                and _one_part(net, rows)):
+        rows = rows[
+            shapely.covered_by(net.line[rows], face.buffer(0.1))
+            & ~shapely.covered_by(net.line[rows], face.exterior.buffer(0.5))
+        ]
+        if (
+            len(rows)
+            and _junctions._of_junction(net, face, on, roads, arcaded)
+            and _one_part(net, rows)
+        ):
             out |= set(rows.tolist())
     net.take_out(out, "middle_cycleway")
     tails(net, out)
@@ -144,8 +161,10 @@ def close_the_ring(net: Lines) -> None:
             continue
         body = shapely.union_all(net.line[rows])
         hull = shapely.union_all(shapely.points(net.point[contacts])).convex_hull
-        if (shapely.minimum_bounding_radius(body) > _junctions.RING_MAX_RADIUS
-                or hull.geom_type != "Polygon"):
+        if (
+            shapely.minimum_bounding_radius(body) > _junctions.RING_MAX_RADIUS
+            or hull.geom_type != "Polygon"
+        ):
             continue
         near = net.touching(hull.buffer(8.0), foot)
         links = _missing_sides(net, near, set(contacts), hull, foot)
@@ -158,9 +177,12 @@ def close_the_ring(net: Lines) -> None:
             continue
         face = shapely.Polygon(face.exterior)
         inside = [int(i) for i in rows if net.line[i].within(face.buffer(0.3))]
-        if (net.length[inside].sum() < 0.8 * net.length[rows].sum()
-                or sum(link.length for link in links) > 0.5 * face.exterior.length
-                or _junctions._built(net, face) or not _junctions._of_junction(net, face, on, roads)):
+        if (
+            net.length[inside].sum() < 0.8 * net.length[rows].sum()
+            or sum(link.length for link in links) > 0.5 * face.exterior.length
+            or _junctions._built(net, face)
+            or not _junctions._of_junction(net, face, on, roads)
+        ):
             continue
         new += links
         out |= set(inside)
@@ -168,7 +190,9 @@ def close_the_ring(net: Lines) -> None:
     net.take_out(out, "closed_ring")
 
 
-def _missing_sides(net: Lines, near: np.ndarray, contacts: set[int], hull, foot: np.ndarray) -> list:
+def _missing_sides(
+    net: Lines, near: np.ndarray, contacts: set[int], hull, foot: np.ndarray
+) -> list:
     """The links that close the ring of the crossings ``near`` a junction: each group of them, going
     round, to the next one. Empty if one is missing."""
     graph = nx.MultiGraph()
@@ -193,25 +217,32 @@ def _missing_sides(net: Lines, near: np.ndarray, contacts: set[int], hull, foot:
     return links
 
 
-def _end_to_end(net: Lines, graph: nx.MultiGraph, a: set, b: set, hull, foot: np.ndarray, others: list):
+def _end_to_end(
+    net: Lines, graph: nx.MultiGraph, a: set, b: set, hull, foot: np.ndarray, others: list
+):
     """The straight link between two groups of crossings: from the end of one to the end of the other,
     best where it carries one of them on."""
 
     def carried_on(n: int, v: np.ndarray) -> float:
         """How straight a line that ends at ``n`` goes on in direction ``v``: 1, or 0 at an angle."""
-        return max((max(0.0, float(-_leaving(net, i, n) @ v)) for _, _, i in graph.edges(n, keys=True)),
-                   default=0.0)
+        return max(
+            (max(0.0, float(-_leaving(net, i, n) @ v)) for _, _, i in graph.edges(n, keys=True)),
+            default=0.0,
+        )
 
     found = []
     for n in a:
         for m in b:
             p, q = net.point[n], net.point[m]
             far = np.hypot(*(q - p))
-            if (1.0 < far <= ACROSS * net.reach and shapely.Point(p).distance(hull) <= 16
-                    and shapely.Point(q).distance(hull) <= 16):
+            if (
+                1.0 < far <= ACROSS * net.reach
+                and shapely.Point(p).distance(hull) <= 16
+                and shapely.Point(q).distance(hull) <= 16
+            ):
                 v = (q - p) / far
                 straight = max(carried_on(n, v), carried_on(m, -v))
-                found.append((far * (1 + 2 * np.sqrt(max(0.0, 1 - straight ** 2))), n, m))
+                found.append((far * (1 + 2 * np.sqrt(max(0.0, 1 - straight**2))), n, m))
     for _, n, m in sorted(found):
         line = _round_a_house(net, net.point[n], net.point[m])
         if line is None or any(line.crosses(other) for other in others):
@@ -231,8 +262,9 @@ def _round_a_house(net: Lines, p: np.ndarray, q: np.ndarray):
     houses = net.buildings[net.building_tree.query(line, predicate="intersects")]
     around = shapely.buffer(shapely.convex_hull(houses), 1.0, join_style="mitre")
     ways = [shapely.LineString([p, corner, q]) for corner in shapely.get_coordinates(around)]
-    ways = [way for way in ways if way.length <= 1.2 * line.length
-            and not net.through_other_houses(way)]
+    ways = [
+        way for way in ways if way.length <= 1.2 * line.length and not net.through_other_houses(way)
+    ]
     return min(ways, key=shapely.length, default=None)
 
 
@@ -247,23 +279,34 @@ def separate_roads(net: Lines) -> None:
     """A road whose tags say that its sidewalks are drawn apart goes where they are, even further than
     usual: on each side that has one a walkway runs along it, or the other carriageway of the street.
     A plain path is no sidewalk (:func:`sidewalks._plain_path_mask`)."""
-    path = ((net.highway == "path") & (net.footway != "sidewalk") & (net.foot_tag != "designated")
-            & (net.bicycle != "designated"))
+    path = (
+        (net.highway == "path")
+        & (net.footway != "sidewalk")
+        & (net.foot_tag != "designated")
+        & (net.bicycle != "designated")
+    )
     foot, roads = walkways(net) & (net.footway != "crossing") & ~path, carriageways(net)
     tags = {1: net.left, -1: net.right}
-    apart = (np.isin(net.left, ["separate", "no"]) & np.isin(net.right, ["separate", "no"])
-             & ((net.left == "separate") | (net.right == "separate")))
+    apart = (
+        np.isin(net.left, ["separate", "no"])
+        & np.isin(net.right, ["separate", "no"])
+        & ((net.left == "separate") | (net.right == "separate"))
+    )
     far, rows = rules.STREET_FALLBACK_OFFSET, []
     for i in np.flatnonzero(net.on & net.ok & net.road & net.ground & apart & (net.length > 5)):
-        drawn = {s: net.share(i, foot, far, side=s) >= 0.7 for s in (1, -1) if tags[s][i] == "separate"}
+        drawn = {
+            s: net.share(i, foot, far, side=s) >= 0.7 for s in (1, -1) if tags[s][i] == "separate"
+        }
         street = roads & (net.name == net.name[i]) & (net.name != "")
-        if any(drawn.values()) and all(there or net.share(i, street, far, side=s) >= 0.5
-                                       for s, there in drawn.items()):
+        if any(drawn.values()) and all(
+            there or net.share(i, street, far, side=s) >= 0.5 for s, there in drawn.items()
+        ):
             rows.append(int(i))
     # One at a time, where all that the road joined is still joined.
     graph = nx.MultiGraph()
-    graph.add_edges_from((int(net.node[k, 0]), int(net.node[k, 1]), int(k))
-                         for k in np.flatnonzero(net.on & net.ok))
+    graph.add_edges_from(
+        (int(net.node[k, 0]), int(net.node[k, 1]), int(k)) for k in np.flatnonzero(net.on & net.ok)
+    )
     out = []
     for i in rows:
         a, b = map(int, net.node[i])
@@ -288,19 +331,26 @@ def round_the_corner(net: Lines) -> None:
         out, used = [], set()
         for run, a, b in sorted(_runs(net, mine, ends), key=lambda run: -net.length[run[0]].sum()):
             total = net.length[run].sum()
-            if (a == b or not 1 < total <= longest or not (touch[a] or touch[b])
-                    or used & {a, b}):
+            if a == b or not 1 < total <= longest or not (touch[a] or touch[b]) or used & {a, b}:
                 continue
             way = _way(graph, a, b, 2 * total + net.reach, set(run))
-            if way is None or net.length[[k for k in way if foot[k]]].sum() < 0.6 * net.length[way].sum():
+            if (
+                way is None
+                or net.length[[k for k in way if foot[k]]].sum() < 0.6 * net.length[way].sum()
+            ):
                 continue
             # Over the street and back is no way round: this side of it would be left without a line.
-            if len(way) > 1 and all(net.footway[k] == "crossing" or "cross" in net.link[k]
-                                    for k in (way[0], way[-1])):
+            if len(way) > 1 and all(
+                net.footway[k] == "crossing" or "cross" in net.link[k] for k in (way[0], way[-1])
+            ):
                 continue
             face = _closed_by(net, [*run, *way], a)
-            if (face.is_empty or face.area > ROUND_MAX_AREA or not len(net.touching(face, gone))
-                    or _junctions._built(net, face)):
+            if (
+                face.is_empty
+                or face.area > ROUND_MAX_AREA
+                or not len(net.touching(face, gone))
+                or _junctions._built(net, face)
+            ):
                 continue
             out += run
             used |= {a, b}
@@ -385,9 +435,16 @@ def streets_that_arrive(net: Lines) -> None:
     runs beside it (a garden is not its sidewalk) and no other line goes from one to the other."""
     on, foot = net.on & net.ok, walkways(net)
     outline = foot & ((net.outline != "") | (net.highway == "pedestrian"))
-    spare = (net.ok & net.road & net.ground & ~net.on & (net.foot != "no") & (net.name != "")
-             & np.isin(net.highway, ["tertiary", "residential", "unclassified", "living_street"])
-             & ~np.isin(net.junction, ["roundabout", "circular"]))
+    spare = (
+        net.ok
+        & net.road
+        & net.ground
+        & ~net.on
+        & (net.foot != "no")
+        & (net.name != "")
+        & np.isin(net.highway, ["tertiary", "residential", "unclassified", "living_street"])
+        & ~np.isin(net.junction, ["roundabout", "circular"])
+    )
     here = defaultdict(list)
     for i in np.flatnonzero(on & net.road & net.ground):
         for n in net.node[i]:
@@ -406,11 +463,19 @@ def streets_that_arrive(net: Lines) -> None:
                 chain.append(ahead[0])
                 n = net.other_end(ahead[0], n)
             total = net.length[chain].sum()
-            if (not here[n] or n == a or total > longest or any(map(same, here[n]))
-                    or all(net.highway[j] == "service" for j in here[n])):
+            if (
+                not here[n]
+                or n == a
+                or total > longest
+                or any(map(same, here[n]))
+                or all(net.highway[j] == "service" for j in here[n])
+            ):
                 continue
-            if (net.share_of(chain, foot & ~outline) < 0.5 and net.share_of(chain, outline) >= 0.3
-                    and walk(graph, {a: 0.0}, {n: 0.0}, 2 * total + 2 * OFFSET) == np.inf):
+            if (
+                net.share_of(chain, foot & ~outline) < 0.5
+                and net.share_of(chain, outline) >= 0.3
+                and walk(graph, {a: 0.0}, {n: 0.0}, 2 * total + 2 * OFFSET) == np.inf
+            ):
                 back += chain
     if net.put_back(back, "last_piece"):
         net.tie(np.array(sorted(set(back))))
@@ -442,9 +507,12 @@ def over_to_the_corner(net: Lines) -> None:
             continue
         point = shapely.Point(net.point[n])
         own = [j for j, _ in net.at[n] if roads[j]]
-        marked = [c for c in net.crossings[shapely.dwithin(net.crossings, point, net.reach)]
-                  if shapely.dwithin(net.line[own], c, 0.6).any()
-                  and not len(net.near(c, 0.6, on & ~net.road))]
+        marked = [
+            c
+            for c in net.crossings[shapely.dwithin(net.crossings, point, net.reach)]
+            if shapely.dwithin(net.line[own], c, 0.6).any()
+            and not len(net.near(c, 0.6, on & ~net.road))
+        ]
         for start in [*sorted(marked, key=point.distance), point]:
             link = straight_over(n, start)
             if link is not None:
@@ -460,8 +528,10 @@ def halfway_over(net: Lines) -> None:
     links = []
     for i, _, p in _links._loose_ends(net, ~net.road & (net.link == "")):
         point, v = shapely.Point(p), _links._leaving(p, net.line[i], 5.0)
-        if any(abs(heading(net.line[j], net.line[j].project(point), 3.0) @ v) < 0.8
-               for j in net.near(point, 0.5, gone)):
+        if any(
+            abs(heading(net.line[j], net.line[j].project(point), 3.0) @ v) < 0.8
+            for j in net.near(point, 0.5, gone)
+        ):
             links.append(_ahead(net, p, v, walkway, (i,)))
     net.add([link for link in links if link is not None], "crossing_link")
 
@@ -498,8 +568,11 @@ def join_again(net: Lines) -> None:
                 continue
             i = next(j for j, _ in net.at[n] if on[j])
             link = _to_the_nearest(net, graph, n, i)
-            if (net.link[i] or (net.length[i] <= net.reach and (link is None or net.length[i] <= 5))
-                    or (link is None and not net.road[i] and net.length[i] <= ACROSS * net.reach)):
+            if (
+                net.link[i]
+                or (net.length[i] <= net.reach and (link is None or net.length[i] <= 5))
+                or (link is None and not net.road[i] and net.length[i] <= ACROSS * net.reach)
+            ):
                 out.append(i)
             elif link is not None:
                 links.append(link)
@@ -513,8 +586,11 @@ def _to_the_nearest(net: Lines, graph: dict, n: int, i: int):
     """The link from the loose end of line ``i`` at node ``n`` to the nearest line, walkways first, that
     it is not joined to nearby; or None."""
     point = shapely.Point(net.point[n])
-    near = [k for k in net.near(point, net.reach, net.on & net.ok & net.ground & (net.link == ""))
-            if k != i]
+    near = [
+        k
+        for k in net.near(point, net.reach, net.on & net.ok & net.ground & (net.link == ""))
+        if k != i
+    ]
     for k in sorted(near, key=lambda k: (bool(net.road[k]), net.line[k].distance(point))):
         way = shapely.shortest_line(point, net.line[k])
         if way.length < 0.05 or net.through_other_houses(way):
