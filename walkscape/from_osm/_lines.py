@@ -21,7 +21,7 @@ from .sidewalks import LEVEL_GROUND, NODE_TOLERANCE, _levels, _off_street_level
 
 # The tags the steps read, as text, "" where there is none.
 TAGS = ("highway", "foot", "footway", "access", "service", "tunnel", "bridge", "junction", "oneway",
-        "layer", "indoor")
+        "layer", "indoor", "segregated", "bicycle")
 AS_WRITTEN = ("name", "id", "level", "removed_by", "kept_by", "street")
 ROUNDABOUT_TAGS = ("roundabout", "circular")
 # Why a line went, in more detail than ``removed_by`` says; what is not here has its own name there.
@@ -31,6 +31,7 @@ DETAILS = {
     "centre_line": "junction", "leftover": "junction", "middle": "junction", "fork": "junction",
     "triangle": "junction", "closed_ring": "junction", "at_sidewalk": "junction",
     "short_piece": "stub", "past_crossing": "stub", "beside_walkway": "stub",
+    "drawn_apart": "tagged",
 }
 
 
@@ -101,7 +102,8 @@ class Lines:
     the ``kept_by`` of a link; ``out_by`` and ``back_by``, why a step took it out or put it back;
     ``gone_for`` and ``stays_for``, the ``removed_by`` and ``kept_by`` it ends up with; ``hold``, not to
     be taken for a stub; ``left`` and ``right``, what the tags say of each side (``carried``: of the road
-    it carries on); ``outline``, the edge of a pedestrian area. And the tags of :data:`TAGS`.
+    it carries on); ``outline``, the edge of a pedestrian area. And the tags of :data:`TAGS`, ``foot``
+    as the rules read it: ``foot_tag`` is the one of OSM.
 
     ``reach`` is the longest distance of a sidewalk from its road in the city
     (``sidewalk_limits``, ``walked``). An end outside ``area`` is on the edge of the data: the line
@@ -120,10 +122,12 @@ class Lines:
         for tag in TAGS:
             values = status[tag] if tag in status else [None] * n
             c[tag] = np.array([_first_token(v) or "" for v in values], dtype=object)
+        c["foot_tag"] = (np.array([_first_token(v) or "" for v in status["foot in OSM"]], dtype=object)
+                         if "foot in OSM" in status else c["foot"].copy())
         for tag in AS_WRITTEN:
             c[tag] = (status[tag].astype(object).where(status[tag].notna(), "").to_numpy(object).copy()
                       if tag in status else np.full(n, "", dtype=object))
-        for mark in ("outer_cycleway", "tagged_cycleway", "by_outer_cycleway", "forbidden"):
+        for mark in ("outer_cycleway", "tagged_cycleway", "by_outer_cycleway"):
             c[mark] = (status[mark].fillna(False).astype(bool).to_numpy().copy() if mark in status
                        else np.zeros(n, dtype=bool))
         c["road"] = status["line_class"].eq("road").to_numpy().copy()
@@ -154,6 +158,8 @@ class Lines:
         # The rings of the roundabouts, and where a street stops at one on purpose.
         self.rings: list[dict] = []
         self.stopped: list = []
+        # What the network was like at :meth:`mark`.
+        self.before, self.loose_before = np.empty(0, dtype=object), set()
         self.refresh()
         c["on"] &= self.ok
 
@@ -265,11 +271,54 @@ class Lines:
             out.append(min(found, default=None))
         return out
 
+    def share(self, i: int, mask: np.ndarray, within: float | None = None, step: float = 6.0,
+              side: int = 0) -> float:
+        """The share of line ``i`` with a line in ``mask`` beside it (:meth:`beside`)."""
+        return float(np.mean([b is not None for b in self.beside(int(i), mask, within, step, side)]))
+
+    def share_of(self, rows, mask: np.ndarray, within: float | None = None, **how) -> float:
+        """:meth:`share` over several lines, each for its length."""
+        rows = [int(i) for i in rows]
+        return float(sum(self.length[i] * self.share(i, mask, within, **how) for i in rows)
+                     / self.length[rows].sum())
+
     def through_building(self, line, most: float = 1.0) -> bool:
         """``line`` runs inside a building for more than ``most`` metres."""
         found = self.building_tree.query(line, predicate="intersects")
         return bool(len(found)) and bool(
             (shapely.length(shapely.intersection(line, self.buildings[found])) > most).any())
+
+    def through_other_houses(self, line, most: float = 0.5) -> bool:
+        """:meth:`through_building`, but not the ones ``line`` has an end at: a walkway under an arcade
+        has the houses above it."""
+        found = self.building_tree.query(line, predicate="intersects")
+        ends = shapely.points(np.array(line.coords)[[0, -1], :2])
+        found = [k for k in found if not shapely.dwithin(self.buildings[k], ends, 0.1).any()]
+        return bool(len(found)) and bool(
+            (shapely.length(shapely.intersection(line, self.buildings[found])) > most).any())
+
+    # ── before and after ──────────────────────────────────────────────────────
+    def mark(self) -> None:
+        """Remembers the network as it is: its lines (:meth:`went`) and its loose ends."""
+        self.before = self.line[self.on & self.ok].copy()
+        self.loose_before = {self._spot(n) for n in
+                             np.flatnonzero(self.degree(self.on & self.ok) == 1)}
+
+    def was_loose(self, node: int) -> bool:
+        """The network ended in nothing at ``node`` at the last :meth:`mark` too."""
+        return self._spot(node) in self.loose_before
+
+    def _spot(self, node: int) -> tuple[float, float]:
+        x, y = self.point[node]
+        return round(float(x), 1), round(float(y), 1)
+
+    def went(self) -> np.ndarray:
+        """A mask: the lines of the network at the last :meth:`mark` that are no longer in it."""
+        out, rows = np.zeros(len(self.line), dtype=bool), np.flatnonzero(self.ok & ~self.on)
+        middle = shapely.line_interpolate_point(self.line[rows], 0.5, normalized=True)
+        out[rows[np.unique(shapely.STRtree(self.before).query(middle, predicate="dwithin",
+                                                              distance=0.05)[0])]] = True
+        return out
 
     # ── changes ───────────────────────────────────────────────────────────────
     def _append(self, lines: list, source: np.ndarray) -> None:

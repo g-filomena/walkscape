@@ -5,6 +5,23 @@ version heading when one is cut.
 
 ## Unreleased
 
+### 2026-12-31 — cycleways, and the last pieces in the junctions
+
+- **A cycleway closed to walkers never takes the place of a road.** The rule that let a `foot=no` cycleway
+  stand for the outer side of a street is gone, with its exceptions.
+- **Cycleways are judged again with the network in one piece** (`docs/osm_manual.md`, section 7.4): one that
+  joins two parts of it comes back, unless closed to walkers (`joins_network`); one in the middle of a
+  street goes (`middle_cycleway`), and so does one with a walkway beside it (`doubled_line`), but not a path
+  of a park. A `service` road with sidewalks in its tags stays, and the cycleway between it and the
+  carriageway goes.
+- **Junctions**: a ring of walkways closed by an arcade counts, and so does one whose crossings do not meet
+  at the corners: they are joined. A piece of road that people walk round goes, and so does a road tagged
+  `separate` whose sidewalks are drawn far from it.
+- **What the roads that went leave** is joined to the walkway beside it, at the crossings of the map first of
+  all, or goes with them. The last piece of a street beside a garden comes back (`last_piece`).
+- A crossing marked as a point is not drawn where a walkway goes over the road beside it already, and a
+  cycleway is not moved to it.
+
 ### 2026-12-28 — crossings at the end, and sidewalks drawn from the tags
 
 - **`draw_sidewalks`**, a new option of `pedestrian_osm_status`, `pedestrian_osm_features` and the network
@@ -16,8 +33,6 @@ version heading when one is cut.
   they make useless go; crossings drawn too short are carried on; traffic islands are crossed.
 - **Slip roads with no sidewalk of their own and elevators go** (`slip_road`, `elevator`), and so does a
   `service` road with a walkway along 90 % of one side.
-- **A `foot=no` cycleway takes a road's place** also where the only sidewalk of the road is on the other side,
-  but not between two carriageways of the same street; a walkway beside it is kept instead of it.
 
 ### 2026-12-27 — roundabouts, junctions, links: the network ends in one piece
 
@@ -36,7 +51,7 @@ version heading when one is cut.
 - **Two new inputs**: `crossings`, the crossings OSM marks as points (`crossings_from_osm`), and `area`,
   where the data is complete. `pedestrian_network_from_osm` finds both by itself.
 - **Cycleways stand for a missing sidewalk** when their tags say they have one (`tagged_cycleway`), or when
-  they are the outer side of a street (`outer_cycleway`), even with `foot=no` in the place of a road.
+  they are the outer side of a street (`outer_cycleway`).
 - **A road walked on both sides goes**, whatever the type or name of the walkways (`walked_sides`).
 - **`access=no` and `private` are not read on `primary`, `secondary` and `tertiary` roads**; `foot=no`
   always is.

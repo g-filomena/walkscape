@@ -171,44 +171,12 @@ def test_facing_ends_are_joined():
     assert not (far.link != "").any()
 
 
-def test_a_cycleway_takes_the_place_of_a_road_with_its_sidewalk_on_the_other_side():
-    road = ({"highway": "secondary", "name": "Road", "sidewalk": "right"}, [(-1100, 0), (1100, 0)])
+def test_a_cycleway_closed_to_walkers_never_takes_the_place_of_a_road():
+    # Whatever the tags of the road say, on the edge of a street or between two carriageways.
     track = ({"highway": "cycleway", "foot": "no"}, [(-1100, 6), (1100, 6)])
-    status = _run([road, track])
-    assert _of(status, highway="cycleway")["in_network"].all()
-    assert not _of(status, highway="secondary")["in_network"].any()
-    # With a walkway beyond the cycleway there is somewhere to walk already.
-    status = _run([road, track, (SIDEWALK, [(-1100, 9), (1100, 9)])])
-    assert not _of(status, highway="cycleway")["in_network"].any()
-
-
-def _track_between(name):
-    """A cycleway closed to walkers between a road and, 24 m beyond, one called ``name``, each with
-    its sidewalk on the outer side."""
-    road = {"highway": "secondary", "sidewalk": "right"}
-    return _run([({**road, "name": "Road"}, [(-1100, 0), (1100, 0)]),
-                 ({**road, "name": name}, [(1100, 24), (-1100, 24)]),
-                 ({"highway": "cycleway", "foot": "no"}, [(-1100, 6), (1100, 6)])])
-
-
-def test_a_cycleway_between_two_carriageways_of_a_street_takes_the_place_of_neither():
-    status = _track_between("Road")
-    assert _of(status, highway="secondary")["in_network"].all()
-    assert not _of(status, highway="cycleway")["in_network"].any()
-    # Beyond it there is another street: it is on the edge of its own.
-    status = _track_between("Other")
-    assert _of(status, highway="cycleway")["in_network"].all()
-    assert not _of(status, name="Road")["in_network"].any()
-    assert _of(status, name="Other")["in_network"].all()
-
-
-def test_a_walkway_beside_that_cycleway_stands_for_it():
-    status = _run([({"highway": "secondary", "name": "Road", "sidewalk": "right"},
-                    [(-1100, 0), (1100, 0)]),
-                   ({"highway": "cycleway", "foot": "no"}, [(-1100, 6), (1100, 6)]),
-                   (SIDEWALK, [(200, 9), (1100, 9)])])
-    assert not _of(status, highway="secondary")["in_network"].any()
-    track = shapely.union_all([_here(g) for g in _of(_network(status), highway="cycleway").geometry])
-    assert track.bounds[2] == pytest.approx(200, abs=8)
-    assert _of(status, footway="sidewalk")["in_network"].all()
-    assert _parts(status) == 1
+    for tags in ({}, {"sidewalk": "right"}, {"sidewalk": "both"}):
+        road = {"highway": "secondary", "name": "Road", **tags}
+        for other in ([], [({**road, "name": "Road"}, [(1100, 24), (-1100, 24)])]):
+            status = _run([(road, [(-1100, 0), (1100, 0)]), track, *other])
+            assert _of(status, highway="secondary")["in_network"].all()
+            assert not _of(status, highway="cycleway")["in_network"].any()

@@ -376,11 +376,18 @@ def _compact(face) -> bool:
             and RING_MAX_RATIO * sides.min() >= sides.max())
 
 
-def _built(net: Lines, face) -> bool:
-    """There are houses inside."""
-    inside = net.buildings[net.building_tree.query(face, predicate="intersects")]
-    return bool(len(inside)) and bool(
-        shapely.area(shapely.intersection(inside, face)).sum() > 0.05 * face.area)
+def _built(net: Lines, face, arcaded: np.ndarray | None = None) -> bool:
+    """There are houses inside. Of the ones on the edge, not inside for more than a half, more has to
+    be there where the edge may be an arcade; the ones over it (``arcaded``, a mask) never count."""
+    found = net.building_tree.query(face, predicate="intersects")
+    inside = net.buildings[found if arcaded is None else found[~arcaded[found]]]
+    if not len(inside):
+        return False
+    part = shapely.area(shapely.intersection(inside, face))
+    if arcaded is None:
+        return bool(part.sum() > 0.05 * face.area)
+    whole = part > 0.5 * shapely.area(inside)
+    return bool(part[whole].sum() > 0.05 * face.area or part.sum() > 0.25 * face.area)
 
 
 def _is_junction(net: Lines, face, roads: np.ndarray) -> bool:
@@ -418,9 +425,11 @@ def _is_junction(net: Lines, face, roads: np.ndarray) -> bool:
                 shapely.buffer(net.line[rows], 2 * net.reach))).area < 1)
 
 
-def _of_junction(net: Lines, face, on: np.ndarray, roads: np.ndarray) -> bool:
-    """The face is a junction, of two streets or more, with a removed road in it."""
-    if _built(net, face):
+def _of_junction(net: Lines, face, on: np.ndarray, roads: np.ndarray,
+                 arcaded: np.ndarray | None = None) -> bool:
+    """The face is a junction, of two streets or more, with a removed road in it (``arcaded``:
+    :func:`_built`)."""
+    if _built(net, face, arcaded):
         return False
     gone = net.touching(face, ~net.on & roads)
     if len(gone):
@@ -447,14 +456,17 @@ def _still_joined(net: Lines, rows, face, on: np.ndarray) -> bool:
     return bool(home) and all(part[n] in home for n, e in zip(nodes, edge, strict=True) if not e)
 
 
-def closed_rings(net: Lines) -> None:
+def closed_rings(net: Lines, arcade: np.ndarray | None = None, arcaded: np.ndarray | None = None
+                 ) -> None:
     """The roads inside a closed ring of walkways go: all of them where it is compact, else all but
     one that runs straight through. Then the same where a side of the ring is a road that runs
-    straight through, or a short stretch of road between two walkways."""
+    straight through, or a short stretch of road between two walkways. The walkways in ``arcade``
+    count as if they were at street level, whatever houses are over them (``arcaded``)."""
+    ground = net.ground if arcade is None else net.ground | arcade
     roads = net.road & net.ok & (net.deck == LEVEL_GROUND) & (net.highway != "service")
     on = net.on & net.ok
     on_foot = net.degree(on & ~net.road, False)
-    faces = _faces(net.line[on & ~net.road & net.ground])
+    faces = _faces(net.line[on & ~net.road & ground])
     rows = np.flatnonzero(on & roads)
     out: set[int] = set()
     if len(faces) and len(rows):
@@ -462,7 +474,7 @@ def closed_rings(net: Lines) -> None:
         for k in np.unique(f):
             inside = rows[r[f == k]]
             inside = inside[shapely.covered_by(net.line[inside], faces[k].buffer(0.1))]
-            if not len(inside) or not _of_junction(net, faces[k], on, roads):
+            if not len(inside) or not _of_junction(net, faces[k], on, roads, arcaded):
                 continue
             go = set(inside.tolist())
             if not _compact(faces[k]):
@@ -473,7 +485,7 @@ def closed_rings(net: Lines) -> None:
     net.take_out(out, "closed_ring")
 
     on = net.on & net.ok
-    walkway = on & ~net.road & net.ground
+    walkway = on & ~net.road & ground
     on_foot = net.degree(on & ~net.road, False)
     short = on & roads & (net.length <= 2 * net.reach) & on_foot[net.node].all(axis=1)
     out = set()
@@ -509,7 +521,8 @@ def closed_rings(net: Lines) -> None:
             go = others[shapely.covered_by(net.line[others], face.buffer(0.1))
                         & ~shapely.covered_by(net.line[others], face.exterior.buffer(0.2))]
             if (len(go) and 150 < face.area <= np.pi * RING_MAX_RADIUS ** 2
-                    and _of_junction(net, face, on, roads) and _still_joined(net, go, face, on)):
+                    and _of_junction(net, face, on, roads, arcaded)
+                    and _still_joined(net, go, face, on)):
                 out |= set(go.tolist())
     net.take_out(out, "closed_ring")
 

@@ -414,6 +414,11 @@ def _between(net: Lines, walkway: np.ndarray) -> tuple[list, list[int]]:
         if len(net.near(p, 0.5, on & ~net.road)) or len(net.near(p, 0.5, drawn)):
             continue
         here = net.near(p, 0.5, every)
+        # The walkway drawn over the road a step from the point is that crossing.
+        if any(net.line[j].crosses(net.line[k]) or net.line[j].distance(net.line[k]) < 0.05
+               for j in net.near(p, 2.0, on & ~net.road & (net.link == "")) for k in here
+               if abs(_along(net, j, p) @ _along(net, k, p)) < COS45):
+            continue
         if not len(here):
             line = _over_nothing(net, p, walkway, graph)
             if line is not None:
@@ -436,7 +441,7 @@ def _between(net: Lines, walkway: np.ndarray) -> tuple[list, list[int]]:
             way = _left(_unit(u * np.sign(u @ along) + v * np.sign(v @ along)))
         line = _drawn_over(net, p, way, walkway, (a, b))
         ends = [_unit(np.array(line.coords[k]) - _xy(p)) for k in (0, -1)]
-        if (ends[0] @ ends[1] > -COS30 or net.through_building(line, 0.5)
+        if (ends[0] @ ends[1] > -COS30 or net.through_other_houses(line)
                 or len(net.near(p, SAME_CROSSING, on & drawn))
                 or any(p.distance(other) < SAME_CROSSING for other in new)):
             continue
@@ -613,6 +618,7 @@ def through_the_crossing(net: Lines) -> None:
                 far = p.distance(q)
                 arms = [(j, e) for j, e in net.at[n] if on[j] and not net.road[j] and not net.link[j]]
                 if (0.8 < far <= MOVED_WITHIN and len(arms) == 2 and arms[0][0] != arms[1][0]
+                        and not all(net.highway[j] == "cycleway" for j, _ in arms)
                         and any(roads[j] for j, _ in net.at[n])
                         and not shapely.dwithin(net.crossings, q, 0.8).any()
                         and abs(along @ _unit(net.point[n] - _xy(p))) >= 0.9

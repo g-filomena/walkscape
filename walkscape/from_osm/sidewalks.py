@@ -25,8 +25,7 @@ carries on in line with it (:data:`CYCLEWAY_CONTINUATION_MAX_ANGLE`; never with
 ``foot=no``) and none already runs along it (:data:`CYCLEWAY_DOUBLED_OFFSET`): it is
 then a hybrid cycleway (``kept_by="continues_walkway"``). Two more plain cycleways are: one whose
 own tags say it has a sidewalk (``kept_by="tagged_cycleway"``), and one that is the outer side of a
-street with no walkway there (:func:`_outer_cycleways`, ``kept_by="outer_cycleway"``), even with
-``foot=no`` where a road would otherwise stay in its place. A
+street with no walkway there (:func:`_outer_cycleways`, ``kept_by="outer_cycleway"``). A
 walkway is beside a road only where the road's points fall alongside it, not
 past its end (:data:`SIDEWALK_END_MARGIN`); a road in a tunnel sees only walkways
 in a tunnel, a road on a bridge only walkways on a bridge; a walkway with a name
@@ -373,7 +372,7 @@ REMOVAL_STEPS = ("plain_cycleway", "tunnel", "tagged", "main_carriageway", "side
                  "dual_carriageway", "sides", "unevidenced", "between_removed", "walked_sides",
                  "junction", "stub", "detached_outline", "doubled_line", "bridge",
                  "underpass_ramp", "motor_only", "slip_road", "elevator", "roundabout", "walkway_stub",
-                 "crossing_to_nothing", "detached", "drawn_sidewalks")
+                 "crossing_to_nothing", "detached", "drawn_sidewalks", "middle_cycleway")
 UNEVIDENCED_POLICIES = ("keep", "remove")
 # Values of ``kept_by``: why a line is in the network that the rules or the filter would leave out.
 # Lines of OSM first: ``side_road_parking``, a parking aisle that is a side road;
@@ -384,10 +383,12 @@ UNEVIDENCED_POLICIES = ("keep", "remove")
 # side of a street; ``short_tunnel``, an underpass; ``reconnects``, a line put back because without
 # it part of the network would be cut off; ``houses``, a road put back in front of houses with no
 # other line; ``closes_ring``, a line that closes the way round a roundabout; ``reaches_walkway``,
-# what takes a street to the walkway in front.
+# what takes a street or a cycleway to the walkway in front; ``joins_network``, a cycleway or a
+# square that joins what is on both sides of it; ``last_piece``, the last piece of a street, with no
+# other line to the road it ends on.
 KEPT_AS_DRAWN = ("side_road_parking", "side_road_service", "parking_sidewalk", "continues_walkway",
                  "tagged_cycleway", "outer_cycleway", "short_tunnel", "reconnects", "houses",
-                 "closes_ring", "reaches_walkway")
+                 "closes_ring", "reaches_walkway", "joins_network", "last_piece")
 # Then the lines that are added (``docs/osm_manual.md``, sections 4.2, 6, 7.1 and 9): drawn lines
 # carried on (``crossing_link``, ``sidewalk_link`` and, only with ``fill_sidewalks``,
 # ``sidewalk_fill``) and links; last, only with ``draw_sidewalks``, what stands for the sidewalks
@@ -1702,25 +1703,20 @@ def _carrying_on(city: SimpleNamespace, classes: dict, closed: np.ndarray, usabl
 
 
 def _judge(city: SimpleNamespace, usable: np.ndarray, service_beside: bool = False,
-           untagged: float | None = None, forbidden: np.ndarray | None = None
+           untagged: float | None = None
            ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     """The rules that judge a road by itself and by its street, applied once.
 
     ``usable`` (a mask over the rows) are the walkways that can stand for a sidewalk. With
     ``service_beside``, a parking aisle or a service road with no type can be a side road of the
     others. ``untagged``, how far a generic walkway can be on a side with no tag, instead of the
-    city's own limit. ``forbidden`` (a mask), cycleways that are not there for anybody on foot.
+    city's own limit.
 
     Returns the status of every row, the walkways that can be used (``usable``, with the cycleways
     that carry a walkway on), and the cycleways that would be but run beside a walkway."""
     n, geometries, limits, row, mine = (city.n, city.geometries, city.limits, city.roads.rows,
                                         city.mine)
     classes, closed = dict(city.classes), city.closed
-    if forbidden is not None:
-        for kind in ("line", "sidewalk_line", "generic"):
-            classes[kind] = classes[kind] & ~forbidden
-        classes["plain_cycleway"] = classes["plain_cycleway"] | forbidden
-        closed = closed | forbidden
     if untagged is None:
         untagged = limits["untagged"]
 
@@ -1934,9 +1930,9 @@ def _rules(
     off. ``limits``, the distances of the city if they are known already.
 
     The rules (:func:`_judge`) are applied more than once, since a line does not count the same
-    for every road: a ``service`` road is a side road only for the others of its kind; a ``foot=no``
-    cycleway stands only for the outer side of a street; and an outer road goes for any walkway on
-    its outer side, a path in the green too, up to the longest distance of the city."""
+    for every road: a ``service`` road is a side road only for the others of its kind, and an outer
+    road goes for any walkway on its outer side, a path in the green too, up to the longest distance
+    of the city."""
     for name, value in (("unevidenced_major", unevidenced_major),
                         ("unevidenced_tertiary", unevidenced_tertiary)):
         if value not in UNEVIDENCED_POLICIES:
@@ -1945,25 +1941,16 @@ def _rules(
     city = _read_city(features, buildings, carriageways, offset, square_name_patterns,
                       (unevidenced_major, unevidenced_tertiary), limits)
     walkable = np.ones(n, dtype=bool) if evidence is None else np.asarray(evidence, dtype=bool)
-    outer_cycleway, forbidden = (
-        features[mark].fillna(False).to_numpy(dtype=bool, copy=True) if mark in features
-        else np.zeros(n, dtype=bool) for mark in ("outer_cycleway", "forbidden"))
+    outer_cycleway = (features["outer_cycleway"].fillna(False).to_numpy(dtype=bool, copy=True)
+                      if "outer_cycleway" in features else np.zeros(n, dtype=bool))
     # One that carries a walkway on is a walkway wherever it runs, not only the side of a street.
     plain = {**city.classes, "plain_cycleway": city.classes["plain_cycleway"] | outer_cycleway}
-    carries_on = outer_cycleway & _carrying_on(city, plain, city.closed | forbidden, walkable)[0]
+    carries_on = outer_cycleway & _carrying_on(city, plain, city.closed, walkable)[0]
     outer_cycleway &= ~carries_on
     gone = lambda table: table["removed_by"].notna().to_numpy()  # noqa: E731
     outer = lambda table: (table["street_role"] == "outer").to_numpy()  # noqa: E731
 
     status, usable, doubled = _judge(city, walkable)
-    if forbidden.any():
-        without = _judge(city, walkable & ~forbidden, forbidden=forbidden)[0]
-        stays = gone(status) & ~gone(without) & ~outer(without) & ~forbidden
-        status.loc[stays] = without.loc[stays]
-        # The junctions read from here whether a road has a line beside it.
-        still = ~gone(status) & ~forbidden
-        status.loc[still, ["side_left", "side_right"]] = without.loc[still,
-                                                                     ["side_left", "side_right"]]
 
     def with_a_path(table: pd.DataFrame, walkways: np.ndarray) -> tuple[pd.DataFrame, np.ndarray]:
         """The outer roads that go for a walkway further than the untagged limit."""
@@ -2718,18 +2705,18 @@ def _tagged_cycleways(features: gpd.GeoDataFrame) -> np.ndarray:
 
 def _outer_cycleways(features: gpd.GeoDataFrame, reach: float) -> np.ndarray:
     """The plain cycleways that are the outer side of a street: going out from the road there is the
-    cycleway, no walkway within ``reach`` on that side, and no other road. One tagged ``foot=no``
-    too, but not beside a road with a sidewalk in its tags. Returns a mask."""
+    cycleway, no walkway within ``reach`` on that side, and no other road. One nobody may walk on
+    (``foot=no``) never is. Returns a mask."""
     lines = shapely.line_merge(np.asarray(_projected(features).geometry.values))
     n, length, level = len(lines), shapely.length(lines), _levels(features)
     out = np.zeros(n, dtype=bool)
     highway, foot, footway, access = (np.array(_tag(features, tag), dtype=object).astype(str)
                                       for tag in ("highway", "foot", "footway", "access"))
-    hybrid, paved = _hybrid_mask(features), _with_written_sidewalk(features)
+    hybrid = _hybrid_mask(features)
     bridge = np.array([b not in (None, "no") for b in _tag(features, "bridge")], dtype=bool)
     valid = (shapely.get_type_id(lines) == 1) & (length > 0)
     cycleways = np.flatnonzero(valid & (highway == "cycleway") & ~hybrid
-                               & ~np.isin(foot, ["private", "use_sidepath"]))
+                               & ~np.isin(foot, ["no", "private", "use_sidepath"]))
     roads = np.flatnonzero(valid & np.isin(highway, list(OUTER_CYCLEWAY_ROADS)))
     walkways = np.flatnonzero(
         valid & (np.isin(highway, ["footway", "path", "pedestrian"]) | hybrid) & (foot != "no")
@@ -2768,8 +2755,6 @@ def _outer_cycleways(features: gpd.GeoDataFrame, reach: float) -> np.ndarray:
     p, first = np.unique(p[order], return_index=True)
     road = np.full(len(points), -1)
     road[p] = k[order][first]
-    # The sidewalk is there, on the road: a forbidden cycleway does not take its place.
-    road[(road >= 0) & (foot[own] == "no") & paved[road]] = -1
     p = np.flatnonzero(road >= 0)
     # No other road further out.
     here = shapely.get_coordinates(points[p])
@@ -2781,13 +2766,11 @@ def _outer_cycleways(features: gpd.GeoDataFrame, reach: float) -> np.ndarray:
     p = np.delete(p, beyond)
     # No walkway on that side: from a bridge, one on another bridge counts wherever it is.
     if len(walkways) and len(p):
-        q, k, along = beside(points, walkways, np.where(bridge[own], 2 * reach, reach))
+        q, k, _ = beside(points, walkways, np.where(bridge[own], 2 * reach, reach))
         mine = np.isin(q, p)
-        q, k, along = q[mine], k[mine], along[mine]
+        q, k = q[mine], k[mine]
         far = shapely.distance(points[q], lines[k])
         counts = (far <= reach) | bridge[k]
-        # The cycleway itself, open to walkers beyond its end, is no line beside it.
-        counts &= (foot[own[q]] != "no") | ((along > 0.5) & (along < length[k] - 0.5))
         link = shapely.shortest_line(points[q], lines[k])
         counts &= (bridge[own[q]] & bridge[k]) | ~shapely.crosses(link, lines[road[q]])
         p = np.setdiff1d(p, q[counts])
@@ -2800,8 +2783,8 @@ def _as_judged(features: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, dict]:
     """``features`` with the tags as the rules read them (``docs/osm_manual.md``, sections 3.2 and
     8): without the ``access`` that says nothing of walkers (:data:`ACCESS_UNREAD_HIGHWAYS`), and
     with the plain cycleways that stand for a sidewalk open to them. The marks say which they are:
-    ``tagged_cycleway`` (:func:`_tagged_cycleways`), ``outer_cycleway`` (:func:`_outer_cycleways`)
-    and, for the ones of these tagged ``foot=no``, ``forbidden``. And the distances of the city
+    ``tagged_cycleway`` (:func:`_tagged_cycleways`) and ``outer_cycleway``
+    (:func:`_outer_cycleways`). And the distances of the city
     (:func:`sidewalk_limits`), read before a cycleway is taken for a sidewalk."""
     out = features.copy()
     for tag in ("access", "foot"):
@@ -2819,7 +2802,6 @@ def _as_judged(features: gpd.GeoDataFrame) -> tuple[gpd.GeoDataFrame, dict]:
     limits = sidewalk_limits(out)
     outer = _outer_cycleways(out, limits["walked"])
     out["outer_cycleway"] = outer
-    out["forbidden"] = outer & np.array([f == "no" for f in _tag(out, "foot")], dtype=bool)
     foot = foot.copy()
     foot[outer] = "designated"
     out["foot"] = foot
@@ -3589,7 +3571,7 @@ def pedestrian_osm_status(
                 out[tag] = out[as_drawn[tag]]
             else:
                 out = out.drop(columns=tag)
-        out = out.drop(columns=[*as_drawn.values(), "walkable", "by_outer_cycleway", "forbidden",
+        out = out.drop(columns=[*as_drawn.values(), "walkable", "by_outer_cycleway",
                                 "tagged_cycleway", "outer_cycleway"])
     left_out = ~walkable
     highway = np.array([_first_token(h) or "" for h in out["highway"]], dtype=object)

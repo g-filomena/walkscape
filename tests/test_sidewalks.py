@@ -850,24 +850,26 @@ def _cycleway_between(east: list, west: list | None = None):
     return _lines([({"highway": "cycleway"}, [(0, 0), (150, 0)]), *west, *east])
 
 
-@pytest.mark.parametrize(("east", "walkable"), [
+@pytest.mark.parametrize(("east", "kept_by"), [
     # Corso Casale 188452499: walkways carry on in line at both ends.
-    ([({"highway": "cycleway", "foot": "yes"}, [(150, 0), (250, 5)])], True),
+    ([({"highway": "cycleway", "foot": "yes"}, [(150, 0), (250, 5)])], "continues_walkway"),
     # Within 30 degrees.
-    ([({"highway": "footway"}, [(150, 0), (250, 45)])], True),
-    # Corso Bramante 1420900976: at one end only a crossing, across.
+    ([({"highway": "footway"}, [(150, 0), (250, 45)])], "continues_walkway"),
+    # Only a crossing at one end, across, or a road: it joins them, with nothing else that does.
     ([({"highway": "footway", "footway": "crossing"}, [(150, 0), (150, 20)]),
-      ({"highway": "footway", "footway": "crossing"}, [(150, 0), (150, -20)])], False),
-    # Via Verdi 727581428: a road at one end.
-    ([({"highway": "residential", "name": "Via V"}, [(150, 0), (250, 0)])], False),
+      ({"highway": "footway", "footway": "crossing"}, [(150, 0), (150, -20)])], "joins_network"),
+    ([({"highway": "residential", "name": "Via V"}, [(150, 0), (250, 0)])], "joins_network"),
+    # It leads nowhere.
+    ([], None),
 ])
-def test_a_plain_cycleway_continuing_walkways_at_both_ends_is_walkable(east, walkable):
+def test_a_plain_cycleway_is_walkable_where_it_goes_on_or_joins(east, kept_by):
     from walkscape.from_osm.sidewalks import pedestrian_osm_status
 
     status = pedestrian_osm_status(_cycleway_between(east), NO_BUILDINGS, offset=45.0)
-    assert bool(status.loc[0, "in_network"]) is walkable
-    assert (status.loc[0, "kept_by"] == "continues_walkway") is walkable
-    assert (status.loc[0, "removed_by"] == "plain_cycleway") is (not walkable)
+    assert bool(status.loc[0, "in_network"]) is (kept_by is not None)
+    assert (status.loc[0, "kept_by"] or None) == kept_by
+    if kept_by is None:
+        assert status.loc[0, "removed_by"] == "plain_cycleway"
 
 
 def test_a_cycleway_forbidden_to_walkers_never_continues_walkways():
@@ -881,8 +883,9 @@ def test_a_cycleway_forbidden_to_walkers_never_continues_walkways():
     assert not pedestrian_osm_status(features, NO_BUILDINGS, offset=45.0).loc[0, "in_network"]
 
 
-def test_a_chain_of_plain_cycleways_continues_walkways_and_its_branch_does_not():
-    # The chain in line is walkable; a branch leaving it across, to a road, is not.
+def test_a_chain_of_plain_cycleways_continues_walkways_and_its_branches_do_not():
+    # The chain in line is walkable. A branch leaving it across joins it to a road; one to nowhere
+    # stays out.
     from walkscape.from_osm.sidewalks import pedestrian_osm_status
 
     features = _lines([
@@ -892,9 +895,11 @@ def test_a_chain_of_plain_cycleways_continues_walkways_and_its_branch_does_not()
         ({"highway": "footway"}, [(-100, 0), (0, 0)]),
         ({"highway": "footway"}, [(150, 0), (250, 0)]),
         ({"highway": "residential", "name": "Via R"}, [(0, 10), (80, 10), (200, 10)]),
+        ({"highway": "cycleway"}, [(80, 0), (80, -30)]),
     ])
     status = pedestrian_osm_status(features, NO_BUILDINGS, offset=45.0)
-    assert list(status["in_network"][:3]) == [True, True, False]
+    assert list(status["kept_by"][:3]) == ["continues_walkway", "continues_walkway", "joins_network"]
+    assert not status["in_network"].iloc[-1]
 
 
 def test_a_cycleway_carrying_on_a_walkway_is_the_sidewalk_of_the_road_beside_it():
@@ -1201,8 +1206,10 @@ def test_a_doubled_cycleway_stays_where_it_joins_two_parts():
     assert (status.loc[0, "in_network"], status.loc[0, "kept_by"]) == (True, "reconnects")
 
 
-@pytest.mark.parametrize(("tags", "joins"), [({"sidewalk": "right"}, True), ({}, False)])
-def test_a_plain_cycleway_joins_two_parts_only_if_the_filter_finds_it_walkable(tags, joins):
+@pytest.mark.parametrize(("tags", "kept_by"), [
+    ({"sidewalk": "right"}, "tagged_cycleway"), ({}, "joins_network"), ({"foot": "no"}, None),
+])
+def test_a_plain_cycleway_joins_two_parts_unless_it_is_closed_to_walkers(tags, kept_by):
     from walkscape.from_osm.sidewalks import pedestrian_osm_status
 
     status = pedestrian_osm_status(_lines([
@@ -1210,8 +1217,8 @@ def test_a_plain_cycleway_joins_two_parts_only_if_the_filter_finds_it_walkable(t
         ({"highway": "cycleway", **tags}, [(100, 0), (130, 0)]),
         ({"highway": "residential", "name": "Via Y"}, [(130, 0), (230, 0)]),
     ]), NO_BUILDINGS, offset=45.0)
-    assert bool(status.loc[1, "in_network"]) is joins
-    assert (status.loc[1, "kept_by"] == "tagged_cycleway") is joins
+    assert bool(status.loc[1, "in_network"]) is (kept_by is not None)
+    assert (status.loc[1, "kept_by"] or None) == kept_by
 
 
 def _square_ring(x0, y0, side):

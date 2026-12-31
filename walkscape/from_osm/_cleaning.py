@@ -9,7 +9,7 @@ import geopandas as gpd
 import numpy as np
 import shapely
 
-from . import _crossings, _doubles, _drawn, _junctions, _links, _roundabouts
+from . import _crossings, _cycleways, _doubles, _drawn, _junctions, _last, _links, _roundabouts
 from ._lines import Lines
 from .sidewalks import _projected
 
@@ -20,24 +20,13 @@ DATA_CELL = 100.0
 
 def _useful_cycleways(net: Lines) -> None:
     _doubles.useful_cycleways(net, [face for face, _, _ in _roundabouts.circles(net)])
-    _forbid(net)
-
-
-def _doubled_cycleways(net: Lines) -> None:
-    _doubles.doubled_cycleways(net)
-    _forbid(net)
-
-
-def _forbid(net: Lines) -> None:
-    """A ``foot=no`` cycleway that takes no road's place is forbidden to all the later steps."""
-    net.foot[net.forbidden & ~net.on] = "no"
 
 
 STEPS: tuple[tuple[str, Callable[[Lines], None]], ...] = (
     ("tie", Lines.tie),
     # D. Two lines for one path, and roads that lead only to motor traffic.
     ("useful cycleways", _useful_cycleways),
-    ("doubled cycleways", _doubled_cycleways),
+    ("doubled cycleways", _doubles.doubled_cycleways),
     ("bridges", _doubles.bridges),
     ("underpass ramps", _doubles.underpass_ramps),
     ("motor only", _doubles.motor_only),
@@ -71,16 +60,34 @@ STEPS: tuple[tuple[str, Callable[[Lines], None]], ...] = (
     # I. With the network in one piece: what is not walked on after all, and what the crossings of the
     # map make useless.
     ("links of the rules", _crossings.links_of_the_rules),
-    ("on the other side", _doubles.on_the_other_side),
     ("facing ends", _crossings.facing_ends),
     ("slip roads", _crossings.slip_roads),
     ("streets that stop", _crossings.streets_that_stop),
     ("islands", _crossings.islands),
     ("cycleways back", _crossings.cycleways_back),
+    ("mark", Lines.mark),
+    ("services with sidewalks", _cycleways.services_with_sidewalks),
+    ("cycleways that join", _cycleways.cycleways_that_join),
+    ("loose cycleways", _cycleways.loose_cycleways),
+    ("areas over the crossing", _last.areas_over_the_crossing),
     ("short crossings", _crossings.short_crossings),
     ("between walkways", _crossings.between_walkways),
     ("last piece of a street", _crossings.last_piece_of_a_street),
     ("through the crossing", _crossings.through_the_crossing),
+    # Two lines for one path once more, and what the roads that go leave to be joined.
+    ("tie again", Lines.tie),
+    ("middle cycleways", _cycleways.middle_cycleways),
+    ("doubled by walkways", _cycleways.doubled_by_walkways),
+    ("rings with arcades", _last.rings_with_arcades),
+    ("close the ring", _last.close_the_ring),
+    ("separate roads", _last.separate_roads),
+    ("round the corner", _last.round_the_corner),
+    ("tails beside", _last.tails_beside),
+    ("streets that arrive", _last.streets_that_arrive),
+    ("over to the corner", _last.over_to_the_corner),
+    ("halfway over", _last.halfway_over),
+    ("crossings that led there", _last.crossings_that_led_there),
+    ("join again", _last.join_again),
     ("reconnecting nothing", _crossings.reconnecting_nothing),
     ("last stubs", _junctions.stubs),
     ("last cleaning again", _links.last_cleaning),

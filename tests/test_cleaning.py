@@ -104,7 +104,7 @@ def test_access_is_not_read_on_the_main_roads(highway, stays):
 
 @pytest.mark.parametrize(("cycleway", "road_goes"), [
     ({}, True),
-    ({"foot": "no"}, True),
+    ({"foot": "no"}, False),
     ({"foot": "use_sidepath"}, False),
 ])
 def test_a_cycleway_is_the_outer_side_of_a_street(cycleway, road_goes):

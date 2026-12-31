@@ -55,12 +55,13 @@ The stages run in this order. Each one works on what the previous ones left.
 | **F. Junctions** | what is left in the middle? | leftovers and stubs go ([section 6.2](#62-junctions)) |
 | **G. Links** | does a line now end in nothing? | it is joined, straight on or at a right angle ([section 7.1](#71-links)) |
 | **H. Repair and cleaning** | is a side with houses left without a line? is something still loose? | a road goes back ([section 7.2](#72-what-goes-back)); loose ends and islands go ([section 7.3](#73-last-cleaning)) |
-| **I. Crossings** | what do the crossings of the map make useless? | crossings are drawn or carried on, and the last pieces of road between them go ([section 7.4](#74-with-the-crossings-in-place)) |
+| **I. Crossings and cycleways** | what do the crossings of the map make useless? which cycleways do people need? | crossings are drawn or carried on, the last pieces of road between them go, cycleways come back or go ([section 7.4](#74-with-the-crossings-in-place)) |
 
 The filter comes after the roads because one nobody may walk on still shapes its street: the central
 carriageway of a boulevard, `foot=no`, is what makes the roads beside it side roads. It is asked one
 thing beforehand: **a walkway it would reject never stands for a sidewalk.** The cycleway on the outer
-side of a street is the one exception ([section 3.2](#32-what-kind-of-line-it-is)).
+side of a street is the one exception, unless it is closed to walkers
+([section 3.2](#32-what-kind-of-line-it-is)).
 
 ### When two things disagree
 
@@ -75,8 +76,10 @@ side of a street is the one exception ([section 3.2](#32-what-kind-of-line-it-is
 | a road's own sidewalk tags | tags carried from the road it continues | its own |
 | two rules apply to one road | | the first |
 | a rule of stage B removes a road | a part of the network is cut off | the network: the shortest lines go back |
-| the road of a street has no sidewalk tagged or drawn | a cycleway runs on its outer side | the cycleway: it stays and the road goes, even if tagged `foot=no` |
-| a `cycleway` is `foot=no` | the road beside it has a sidewalk in its tags | the road |
+| the road of a street has no sidewalk tagged or drawn | a cycleway runs on its outer side | the cycleway: it stays and the road goes |
+| a `cycleway` is `foot=no` | a road beside it, whatever its tags | the road: a line closed to walkers never takes the place of one |
+| a cycleway runs between the carriageway and a `service` road | the `service` road has sidewalks in its tags | the `service` road: it is the side of the street |
+| a cycleway is open to walkers | a walkway runs beside it | the walkway along a street; both in a park |
 | `access=no` or `private` | the road is `primary`, `secondary` or `tertiary` | the class: on a main road the tag can be left over from works long finished |
 | a crossing is drawn as a line | another place would make a straighter link | the crossing |
 | a road runs straight through a junction and on | the junction has a ring of walkways round it | the road, unless the ring is all walkways and compact |
@@ -140,7 +143,7 @@ one. Ways that cross without a shared point, such as a bridge over a road, are n
 | **generic walkway** | any other `footway`, `pedestrian`, `track`; a `path` with `foot=designated` or `bicycle=designated` | where a tag says there is a sidewalk, or in a city that draws its sidewalks this way |
 | **plain path** | any other `path` | no, but it stays in the network |
 | **crossing** | `footway=crossing` | no |
-| **plain cycleway** | `cycleway` not shared with walkers | only in the three cases below; otherwise it goes (`plain_cycleway`) |
+| **plain cycleway** | `cycleway` not shared with walkers | only in the three cases below; otherwise it goes (`plain_cycleway`), unless it joins two parts of the network at the end ([section 7.4](#74-with-the-crossings-in-place)) |
 | **road** | everything else | no |
 
 A plain cycleway is kept in three cases:
@@ -156,9 +159,7 @@ A plain cycleway is kept in three cases:
 The third case has limits of its own:
 
 - the cycleway stays only where, thanks to it, the road beside it has gone. Elsewhere it is not needed;
-- one tagged `foot=no` counts too, but only in the place of an outer road that has no sidewalk in its
-  tags, or has it only on the other side ([section 7.4](#74-with-the-crossings-in-place), step 1). For
-  every other rule it is still forbidden;
+- one tagged `foot=no` never counts: the road stays, whatever its own tags say;
 - where it runs within 8 m of a walkway for half of its length, only one of the two stays
   (`doubled_line`).
 
@@ -314,13 +315,12 @@ F  -  S  -  C  -  C  -  S
       x     x     x
 ```
 
-**A cycleway on the outer side.** With no walkway beyond it, it stays and the outer road goes. If that
-road has a sidewalk in its tags, a `foot=no` cycleway does not take its place here
-([section 7.4](#74-with-the-crossings-in-place) looks at it again).
+**A cycleway on the outer side.** With no walkway beyond it, it stays and the outer road goes. Not one
+closed to walkers: there the road stays.
 
 ```
-F  -  S  -  C  -  C  -  S  -  y          S[right]  -  y[foot=no]
-      x     x     x     x                             x
+F  -  S  -  C  -  C  -  S  -  y          F  -  S  -  C  -  C  -  S  -  y[foot=no]
+      x     x     x     x                      x     x     x           x
 ```
 
 **A path in the green.** Along an outer road it is the sidewalk, even without a tag.
@@ -564,32 +564,51 @@ What is still loose at the end goes, in this order:
 
 ### 7.4 With the crossings in place
 
-With the network in one piece, the crossings of the map show what is still left over. These steps run
-last, in this order, and the last cleaning runs again after them.
+With the network in one piece, the crossings of the map show what is still left over, and it is clear
+which cycleways people need. These steps run last, in this order, and the last cleaning runs again after
+them. "A step" is the longest distance of a sidewalk from its road in the city (`walked`).
 
 | # | where | what happens | label |
 |---|---|---|---|
-| 1 | a `foot=no` cycleway beside a road whose tags put the only sidewalk on the **other** side, with no walkway beyond the cycleway | it comes in, along all of that road, and the road goes | `outer_cycleway`, `side_road` |
-| 2 | the loose ends of a walkway and of a road, one in front of the other | they are joined | `end_link` |
-| 3 | a slip road (`*_link`) with no sidewalk of its own in the tags; an elevator | goes | `slip_road`, `elevator` |
-| 4 | a `service` road with a walkway beside it, even on one side only, for 90 % of its length | goes, with the crumbs that hung from it (20 m) | `walked_sides` |
-| 5 | a road tagged `separate` that no longer goes on at one end | goes, however long | `stub` |
-| 6 | the outline of a traffic island reached only by crossings | goes, and the crossings are joined across it | `junction`, `crossing_link` |
-| 7 | a crossing drawn only up to the middle of the road | is carried on to the walkway in front | `crossing_link` |
-| 8 | a crossing marked as a point on a road that went, with a walkway of the map on both sides | is drawn, from one to the other | `crossing_point_link` |
-| 9 | the piece of a street left between two walkways, with a crossing within 25 m that joins the same two | goes | `junction` |
-| 10 | the last piece of a street, between the walkway across it and a road that stays, where that road has its crossings marked | goes, and the crossings are drawn. A street that carries on beyond the road needs one on each side | `junction`, `crossing_point_link` |
-| 11 | a walkway drawn over a road within 6 m of a marked crossing | goes over it at the crossing | |
-| 12 | a line put back to join a part that has gone since | goes | `stub` |
+| 1 | the loose ends of a walkway and of a road, one in front of the other | they are joined | `end_link` |
+| 2 | a slip road (`*_link`) with no sidewalk of its own in the tags; an elevator | goes | `slip_road`, `elevator` |
+| 3 | a `service` road with a walkway beside it, even on one side only, for 90 % of its length | goes, with the crumbs that hung from it (20 m) | `walked_sides` |
+| 4 | a road tagged `separate` that no longer goes on at one end | goes, however long | `stub` |
+| 5 | the outline of a traffic island reached only by crossings | goes, and the crossings are joined across it | `junction`, `crossing_link` |
+| 6 | a `service` road with sidewalks in its tags that went because of a cycleway between it and the carriageway | comes back, and the cycleway goes: it is the side of neither | `side_road_service`, `middle_cycleway` |
+| 7 | a cycleway left out, not closed to walkers, with both ends in the network and nothing that does the same: up to 2.2 steps long, over a road; or longer, away from the roads | comes back | `joins_network` |
+| 8 | a cycleway of the network that ends in nothing, with a piece left out ahead of it | goes on along that piece to the first walkway, up to 2.2 steps | `reaches_walkway`, `end_link` |
+| 9 | a square left out because nothing reached it, with crossings marked as points that lead straight to it from a walkway | comes back, with the way over the crossings | `joins_network`, `crossing_point_link` |
+| 10 | a crossing drawn only up to the middle of the road | is carried on to the walkway in front | `crossing_link` |
+| 11 | a crossing marked as a point on a road that went, with a walkway of the map on both sides | is drawn, from one to the other, unless a walkway goes over the road within 2 m of the point | `crossing_point_link` |
+| 12 | the piece of a street left between two walkways, with a crossing within 25 m that joins the same two | goes | `junction` |
+| 13 | the last piece of a street, between the walkway across it and a road that stays, where that road has its crossings marked | goes, and the crossings are drawn. A street that carries on beyond the road needs one on each side | `junction`, `crossing_point_link` |
+| 14 | a walkway drawn over a road within 6 m of a marked crossing, but not a cycleway | goes over it at the crossing | |
+| 15 | a cycleway with no word on walking (`foot`, `segregated`) between two carriageways of a street, each side with a line of its own | goes | `middle_cycleway` |
+| 16 | a cycleway with a walkway within 8 m along half of its length | goes, unless it is a path of a park (below) | `doubled_line` |
+| 17 | a ring of walkways round a junction ([section 6.2](#62-junctions)) closed by an arcade under the houses | the roads inside go, and so does a cycleway with no word on walking | `junction`, `middle_cycleway` |
+| 18 | a junction whose crossings are drawn on every side but do not meet | they are joined straight, end to end, and the roads inside go. At least half of the ring has to be on the map | `crossing_link`, `junction` |
+| 19 | a road whose tags say that its sidewalks are drawn apart (`separate`, or `no` on one side), with a walkway (no plain path) or the other carriageway of the street along 70 % (50 %) of each side that has one, up to 40 m away | goes | `tagged` |
+| 20 | a piece of road up to 2.2 steps long, with no sidewalk in its tags, that people walk round: up to twice its length and a step more, mostly on walkways, with no houses in between | goes | `junction` |
+| 21 | a road that ends in nothing where another went, with a walkway beside 70 % of it | goes, however long | `stub` |
+| 22 | the last piece of a street, up to 2.2 steps from the road it ends on, with only the outline of an area beside it and no other line from one to the other | comes back: a garden is not its sidewalk | `last_piece` |
+| 23 | a road that stays, where the road inside the junction went, joined to no walkway | is joined to the walkway beside it: at a marked crossing within a step, else at its end | `crossing_point_link` |
+| 24 | a walkway that stops in the middle of a road that went | is carried on to the walkway in front | `crossing_link` |
+| 25 | a crossing that led only to a line that went | goes, back to the first junction | `crossing_to_nothing` |
+| 26 | what went on from a line that went because another beside it does the same | is joined to that one; a piece no longer than 2.2 steps with nothing to be joined to goes | `end_link`, `walkway_stub` |
+| 27 | a line put back to join a part that has gone since | goes | `stub` |
 
-**A cycleway in the middle.** Step 1 is for a cycleway on the edge of its street. One between two
-carriageways of the same street (the same name, up to 40 m away, no houses in between) takes the place of
-neither: the sidewalks are along the houses, so the outer roads stay. Where a walkway runs within 8 m of
-the cycleway that came in, the walkway is the one that stays (`doubled_line`). The cycleway fills the
-gaps of the walkway, but not a short one (up to twice `walked`) whose two ends are joined within 50 m.
+In steps 15 and 16 a cycleway goes only where all that it joined is still joined nearby.
+
+**Which cycleways.** People walk on the edge of a street, so a cycleway counts for them there, and not
+between two carriageways. One closed to walkers (`foot=no`) never does. Where there is a walkway beside
+it, one line is enough and the walkway is the one that stays. In a park it is different: a cycleway open
+to walkers (`foot=yes`, `designated` or `permissive`) with no carriageway beside it is a path of its own,
+and it stays beside another path. Not where it is there only to cross a street (over half of it is within a
+step of the carriageways it meets): the crossing beside it is enough.
 
 **The angle of a crossing.** People cross along the street they are following, so a crossing drawn at a
-marked point (8 and 10) is parallel to the street that meets the road there. It is at a right angle to the
+marked point (11 and 13) is parallel to the street that meets the road there. It is at a right angle to the
 road where no street does, where the street meets it at less than 45°, and where the point is on the
 junction itself.
 
@@ -634,7 +653,7 @@ The filter reads the tags of one line at a time. **The first match decides.**
 |---|---|---|
 | 1 | `motorway`, `trunk` and their links, `busway`, `construction`, `proposed`, `raceway` | out |
 | 2 | an area that is not a pedestrian one | out |
-| 3 | `foot` = `no`, `use_sidepath`, `discouraged`, `private` | out, but for a `foot=no` cycleway in the place of an outer road ([section 3.2](#32-what-kind-of-line-it-is)) |
+| 3 | `foot` = `no`, `use_sidepath`, `discouraged`, `private` | out |
 | 4 | `access` = `private` or `no`, with no `foot` tag that allows walking | out. On `primary`, `secondary` and `tertiary` roads and their links the tag is not read |
 | 5 | a `cycleway` | in with evidence, with `segregated` = `yes` or `no`, or in one of the three cases of [section 3.2](#32-what-kind-of-line-it-is); otherwise out |
 | 6 | `footway`, `pedestrian`, `path`, `steps`, `corridor`, `track`, `bridleway`, `living_street` | in |
@@ -715,7 +734,8 @@ Every value of `removed_by`:
 | `removed_by` | section |
 |---|---|
 | `tunnel`, `tagged`, `main_carriageway`, `side_road`, `dual_carriageway`, `sides`, `unevidenced`, `walked_sides` | [4.1](#41-the-rules) |
-| `plain_cycleway`, `doubled_line` | [3.2](#32-what-kind-of-line-it-is) |
+| `plain_cycleway`, `doubled_line` | [3.2](#32-what-kind-of-line-it-is), [7.4](#74-with-the-crossings-in-place) |
+| `middle_cycleway` | [7.4](#74-with-the-crossings-in-place) |
 | `bridge`, `underpass_ramp`, `motor_only` | [4.3](#43-roads-that-lead-nowhere-on-foot) |
 | `between_removed`, `roundabout`, `junction`, `stub` | [6](#6-roundabouts-and-junctions), [7.4](#74-with-the-crossings-in-place) |
 | `slip_road`, `elevator` | [7.4](#74-with-the-crossings-in-place) |
@@ -730,6 +750,7 @@ Every value of `kept_by`:
 | `continues_walkway`, `tagged_cycleway`, `outer_cycleway` | yes | [3.2](#32-what-kind-of-line-it-is) |
 | `short_tunnel`, `parking_sidewalk`, `side_road_parking`, `side_road_service` | yes | [4](#4-is-this-road-a-duplicate) |
 | `reconnects`, `houses`, `closes_ring`, `reaches_walkway` | yes | [7.2](#72-what-goes-back) |
+| `joins_network`, `last_piece` | yes | [7.4](#74-with-the-crossings-in-place) |
 | `crossing_link`, `sidewalk_link`, `sidewalk_fill` | no: a drawn line carried on | [4.2](#42-the-fine-print), [6](#6-roundabouts-and-junctions) |
 | `ring_link` | no | [6.1](#61-roundabouts) |
 | `corner_link`, `end_link`, `road_link`, `gap_link`, `crossing_point_link` | no | [7.1](#71-links), [7.4](#74-with-the-crossings-in-place) |
@@ -812,6 +833,9 @@ from the city.
 | a `service` road is the double of the walkway beside it | 90 % of its length | 7.4 |
 | from a crossing to the street that is crossed with it | 25 m | 7.4 |
 | a walkway is moved to a crossing | 6 m | 7.4 |
+| a walkway over the road is the crossing marked beside it | 2 m | 7.4 |
+| over a road and its two edges; a last piece of street or of cycleway | 2.2 times `walked` | 7.4 |
+| a side of a road tagged `separate` has its walkway, or the other carriageway | 70 %, 50 % of its length | 7.4 |
 | houses in front of a street | 14 m | 7.5 |
 | sidewalks of the city needed to read its share; the share where they are too few | 50 points, 0.74 | 7.5 |
 | the crossing of an arm, from the junction | 25 m | 7.5 |
