@@ -93,7 +93,6 @@ A summary, with the number of lines and the kilometres associated with each rule
 
 | Option | Default | Description |
 |---|---|---|
-| `sidewalk_policy="centrelines"` | `"sidewalks"` | each street is represented by its centreline only, without the mapped sidewalks |
 | `fill_sidewalks=True` | `False` | extends the sidewalks that end before a corner, along residential roads whose tags indicate a sidewalk on that side; the lines added are identified by `kept_by="sidewalk_fill"` |
 | `draw_sidewalks=True` | `False` | replaces the residential streets whose sidewalks are only indicated by the tags (`sidewalk=both`) with a line on each side, and adds the crossings; these lines are deduced, and identified by `kept_by="drawn_sidewalk"` and `"drawn_crossing"` |
 

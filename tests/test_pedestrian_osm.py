@@ -70,7 +70,7 @@ def test_the_pedestrian_filter(tags, expected):
     assert _status_of(tags) == expected
 
 
-def test_the_centrelines_policy_drops_the_drawn_sidewalks():
+def test_the_drawn_sidewalks_take_the_place_of_the_centreline():
     features = _lines(
         [
             (
@@ -81,16 +81,14 @@ def test_the_centrelines_policy_drops_the_drawn_sidewalks():
             ({"highway": "footway", "footway": "sidewalk"}, [(0, -8), (200, -8)]),
         ]
     )
-    kept = pedestrian_osm_features(features, NO_BUILDINGS, sidewalk_policy="centrelines")
-    assert list(kept["highway"]) == ["residential"]
-    # The default, the sidewalks: the centreline goes.
     assert set(pedestrian_osm_features(features, NO_BUILDINGS)["highway"]) == {"footway"}
 
 
-def test_keep_both_is_gone():
+@pytest.mark.parametrize("policy", ["keep_both", "centrelines"])
+def test_the_only_policy_is_the_sidewalks(policy):
     with pytest.raises(ValueError, match="sidewalk_policy"):
         pedestrian_osm_status(
-            _lines([({"highway": "footway"}, [(0, 0), (1, 0)])]), NO_BUILDINGS, "keep_both"
+            _lines([({"highway": "footway"}, [(0, 0), (1, 0)])]), NO_BUILDINGS, policy
         )
 
 

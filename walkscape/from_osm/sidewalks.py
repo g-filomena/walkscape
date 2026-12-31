@@ -3711,7 +3711,7 @@ def _detours(features, lengths, drop) -> int:
     return detoured
 
 
-SIDEWALK_POLICIES = ("sidewalks", "centrelines")
+SIDEWALK_POLICIES = ("sidewalks",)
 
 # The tag columns the network edges keep (as cityImage's pedestrian network did), with every
 # ``sidewalk*`` column; all-empty ones are left out.
@@ -4176,19 +4176,16 @@ def pedestrian_osm_status(
 
     1. the ways are cut at the vertices they share
        (:func:`~walkscape.from_osm.split_at_junctions`);
-    2. with ``sidewalk_policy="sidewalks"``, every road that is not a walkway, walkable or not, is
-       grouped into streets and judged by the rules. Only a walkway that passes the filter can
-       stand for a road's sidewalk. The crossings drawn only up to a carriageway are carried on to
-       the walkway in front, then the middle of the junctions goes;
+    2. every road that is not a walkway, walkable or not, is grouped into streets and judged by the
+       rules. Only a walkway that passes the filter can stand for a road's sidewalk. The crossings
+       drawn only up to a carriageway are carried on to the walkway in front, then the middle of
+       the junctions goes;
     3. the pedestrian filter (:func:`~walkscape.from_osm.pedestrian_status`) says what is walkable;
     4. the outlines of pedestrian areas that lead nowhere go, and an area cut off from the network
        is linked to the line beside it;
     5. the lines are cut where they touch, and the network is cleaned a step at a time: lines drawn
        twice, roads that lead only to motor traffic, roundabouts, what is left in the junctions,
        links between what is loose.
-
-    With ``sidewalk_policy="centrelines"`` there are no rules and the filter drops the
-    ``footway=sidewalk`` ways instead: one line per street, the road centreline.
 
     Parameters
     ----------
@@ -4199,8 +4196,8 @@ def pedestrian_osm_status(
         The OSM buildings of the same area, as from :func:`~walkscape.from_osm.buildings_from_osm`.
         The rules need them to tell the street from the road behind the houses.
     sidewalk_policy
-        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
-        them out, one line per street.
+        How the drawn sidewalks and the road are reconciled. ``"sidewalks"``, the only policy
+        available, puts the drawn sidewalks in the place of the road.
     carriageways
         Roads missing from ``highways_gdf`` that still shape a street, such as the ones a download
         of walkable lines leaves out.
@@ -4235,7 +4232,7 @@ def pedestrian_osm_status(
     -------
     geopandas.GeoDataFrame
         The cut lines with their tags; ``ped``, the filter's answer; ``line_class``;
-        ``in_network``, True for a line of the pedestrian network; and with ``"sidewalks"``
+        ``in_network``, True for a line of the pedestrian network; and
         ``removed_by``, ``kept_by``, what was found on each side of a road and ``area_ring``
         (``"outer"`` or ``"inner"`` for the outline of a pedestrian area).
         ``attrs["sidewalk_report"]`` counts what the rules removed from the walkable lines and what
@@ -4245,12 +4242,8 @@ def pedestrian_osm_status(
         raise ValueError(
             f"sidewalk_policy must be one of {SIDEWALK_POLICIES}, not {sidewalk_policy!r}"
         )
-    if fill_sidewalks and sidewalk_policy != "sidewalks":
-        raise ValueError('fill_sidewalks needs sidewalk_policy="sidewalks"')
-    if draw_sidewalks and sidewalk_policy != "sidewalks":
-        raise ValueError('draw_sidewalks needs sidewalk_policy="sidewalks"')
     lines = _with_area_rings(highways_gdf)
-    if sidewalk_policy == "sidewalks" and not lines.empty:
+    if not lines.empty:
         lines["tagged_cycleway"] = _tagged_cycleways(lines)
     lines = split_at_junctions(lines)
     if lines.empty:
@@ -4258,108 +4251,98 @@ def pedestrian_osm_status(
         lines["in_network"] = pd.Series(dtype=bool)
         lines.attrs["sidewalk_report"] = {}
         return lines
-    if sidewalk_policy == "sidewalks":
-        # The rules read some tags in their own way: the ones of OSM go back at the end. Cut again,
-        # where a way meets itself.
-        as_drawn = {tag: f"{tag} in OSM" for tag in ("access", "foot") if tag in lines}
-        lines = lines.assign(**{own: lines[tag] for tag, own in as_drawn.items()})
-        lines, limits = _as_judged(lines)
-        lines = split_at_junctions(lines)
-    ped = pedestrian_status(lines, drop_sidewalks=sidewalk_policy == "centrelines")
+    # The rules read some tags in their own way: the ones of OSM go back at the end. Cut again,
+    # where a way meets itself.
+    as_drawn = {tag: f"{tag} in OSM" for tag in ("access", "foot") if tag in lines}
+    lines = lines.assign(**{own: lines[tag] for tag, own in as_drawn.items()})
+    lines, limits = _as_judged(lines)
+    lines = split_at_junctions(lines)
+    ped = pedestrian_status(lines)
     walkable = ped.notna().to_numpy()
     out = lines.copy()
     out["ped"] = ped
     out["line_class"] = _line_class_labels(lines)
     lengths = _projected(lines).geometry.length.to_numpy()
     km = lambda mask: round(float(lengths[mask].sum()) / 1000, 1)  # noqa: E731
-    if sidewalk_policy == "centrelines":
-        out["in_network"] = walkable
-        report: dict = {}
-    else:
-        # What may go back to join a part cut off, besides what the rules removed: a service road
-        # with no type and no access, a private alley (2026-12-10).
-        service = np.array([h == "service" for h in _tag(lines, "highway")], dtype=bool)
-        kind, access = _tag(lines, "service"), _tag(lines, "access")
-        foot_no = np.array([f in FOOT_NO_VALUES for f in _tag(lines, "foot")], dtype=bool)
-        plain_service = service & np.array(
-            [s is None and a is None for s, a in zip(kind, access, strict=True)]
-        )
-        private_alley = service & np.array(
-            [
-                s == "alley" and a in EXCLUDED_ACCESS_VALUES
-                for s, a in zip(kind, access, strict=True)
-            ]
-        )
-        status, work, geometries, read = _rules(
-            lines,
-            buildings,
-            carriageways,
-            offset,
-            unevidenced_major,
-            unevidenced_tertiary,
-            square_name_patterns,
-            evidence=walkable,
-            connectors=(plain_service | private_alley) & ~foot_no,
-            limits=limits,
-        )
-        added_any = False
-        steps = [lambda *t: _finish_crossings(*t, read["sidewalk_limits"]["attached"])]
-        if fill_sidewalks:
-            steps.append(lambda *t: _fill_sidewalks(*t, buildings, read))
-        steps.append(lambda *t: _walk_both_sides(*t, buildings, read))
-        for step in steps:
-            status, work, geometries, lines, source, new = step(lines, status, work, geometries)
-            if new.any():
-                added_any = True
-                ped = ped.iloc[source].reset_index(drop=True)
-                ped[new] = PED_NO_EVIDENCE
-        if added_any:
-            walkable = ped.notna().to_numpy()
-            out = lines.copy()
-            out["ped"] = ped
-            out["line_class"] = _line_class_labels(lines)
-            lengths = np.array([g.length if g is not None else 0.0 for g in geometries])
-        status = _settle(status, work, geometries)
-        for column in status.columns:
-            out[column] = status[column].to_numpy()
-        out["in_network"] = (walkable | status["kept_by"].notna().to_numpy()) & ~status[
-            "drop"
-        ].to_numpy()
-        out.loc[out["in_network"].to_numpy() & out["ped"].isna().to_numpy(), "ped"] = (
-            PED_NO_EVIDENCE
-        )
-        loose = _loose_outlines(out, geometries)
-        for table in (out, status):
-            table.loc[loose, "removed_by"] = "detached_outline"
-            table.loc[loose, "drop"] = True
-        out.loc[loose, "in_network"] = False
-        out["walkable"] = walkable
-        for mark in ("outer_cycleway", "by_outer_cycleway"):
-            out[mark] = work[mark].to_numpy()
-        out, _ = _link_areas(out, geometries, read["sidewalk_limits"]["attached"])
-        from ._cleaning import finish  # it needs this module
+    # What may go back to join a part cut off, besides what the rules removed: a service road
+    # with no type and no access, a private alley (2026-12-10).
+    service = np.array([h == "service" for h in _tag(lines, "highway")], dtype=bool)
+    kind, access = _tag(lines, "service"), _tag(lines, "access")
+    foot_no = np.array([f in FOOT_NO_VALUES for f in _tag(lines, "foot")], dtype=bool)
+    plain_service = service & np.array(
+        [s is None and a is None for s, a in zip(kind, access, strict=True)]
+    )
+    private_alley = service & np.array(
+        [s == "alley" and a in EXCLUDED_ACCESS_VALUES for s, a in zip(kind, access, strict=True)]
+    )
+    status, work, geometries, read = _rules(
+        lines,
+        buildings,
+        carriageways,
+        offset,
+        unevidenced_major,
+        unevidenced_tertiary,
+        square_name_patterns,
+        evidence=walkable,
+        connectors=(plain_service | private_alley) & ~foot_no,
+        limits=limits,
+    )
+    added_any = False
+    steps = [lambda *t: _finish_crossings(*t, read["sidewalk_limits"]["attached"])]
+    if fill_sidewalks:
+        steps.append(lambda *t: _fill_sidewalks(*t, buildings, read))
+    steps.append(lambda *t: _walk_both_sides(*t, buildings, read))
+    for step in steps:
+        status, work, geometries, lines, source, new = step(lines, status, work, geometries)
+        if new.any():
+            added_any = True
+            ped = ped.iloc[source].reset_index(drop=True)
+            ped[new] = PED_NO_EVIDENCE
+    if added_any:
+        walkable = ped.notna().to_numpy()
+        out = lines.copy()
+        out["ped"] = ped
+        out["line_class"] = _line_class_labels(lines)
+        lengths = np.array([g.length if g is not None else 0.0 for g in geometries])
+    status = _settle(status, work, geometries)
+    for column in status.columns:
+        out[column] = status[column].to_numpy()
+    out["in_network"] = (walkable | status["kept_by"].notna().to_numpy()) & ~status[
+        "drop"
+    ].to_numpy()
+    out.loc[out["in_network"].to_numpy() & out["ped"].isna().to_numpy(), "ped"] = PED_NO_EVIDENCE
+    loose = _loose_outlines(out, geometries)
+    for table in (out, status):
+        table.loc[loose, "removed_by"] = "detached_outline"
+        table.loc[loose, "drop"] = True
+    out.loc[loose, "in_network"] = False
+    out["walkable"] = walkable
+    for mark in ("outer_cycleway", "by_outer_cycleway"):
+        out[mark] = work[mark].to_numpy()
+    out, _ = _link_areas(out, geometries, read["sidewalk_limits"]["attached"])
+    from ._cleaning import finish  # it needs this module
 
-        out, geometries = finish(
-            out, buildings, read["sidewalk_limits"]["walked"], crossings, area, draw_sidewalks
-        )
-        link = np.isin(out["kept_by"].to_numpy(object).astype(str), LINKS)
-        walkable = out["walkable"].fillna(False).to_numpy(dtype=bool) | link
-        lengths = shapely.length(geometries)
-        report = _report(out, out, geometries, read, scope=walkable)
-        for tag in ("access", "foot"):
-            if tag in as_drawn:
-                out[tag] = out[as_drawn[tag]]
-            else:
-                out = out.drop(columns=tag)
-        out = out.drop(
-            columns=[
-                *as_drawn.values(),
-                "walkable",
-                "by_outer_cycleway",
-                "tagged_cycleway",
-                "outer_cycleway",
-            ]
-        )
+    out, geometries = finish(
+        out, buildings, read["sidewalk_limits"]["walked"], crossings, area, draw_sidewalks
+    )
+    link = np.isin(out["kept_by"].to_numpy(object).astype(str), LINKS)
+    walkable = out["walkable"].fillna(False).to_numpy(dtype=bool) | link
+    lengths = shapely.length(geometries)
+    report = _report(out, out, geometries, read, scope=walkable)
+    for tag in ("access", "foot"):
+        if tag in as_drawn:
+            out[tag] = out[as_drawn[tag]]
+        else:
+            out = out.drop(columns=tag)
+    out = out.drop(
+        columns=[
+            *as_drawn.values(),
+            "walkable",
+            "by_outer_cycleway",
+            "tagged_cycleway",
+            "outer_cycleway",
+        ]
+    )
     left_out = ~walkable
     highway = np.array([_first_token(h) or "" for h in out["highway"]], dtype=object)
     report["filtered_out"] = {"edges": int(left_out.sum()), "km": km(left_out)}
@@ -4395,8 +4378,8 @@ def pedestrian_osm_features(
         The OSM buildings of the same area, as from :func:`~walkscape.from_osm.buildings_from_osm`.
         The rules need them to tell the street from the road behind the houses.
     sidewalk_policy
-        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
-        them out, one line per street.
+        How the drawn sidewalks and the road are reconciled. ``"sidewalks"``, the only policy
+        available, puts the drawn sidewalks in the place of the road.
     **rules
         Options of :func:`~walkscape.from_osm.pedestrian_osm_status`: ``carriageways``, ``offset``,
         ``unevidenced_major``, ``unevidenced_tertiary``, ``square_name_patterns``,
@@ -4444,8 +4427,8 @@ def pedestrian_network_from_osm_features(
     crs
         Projected CRS of the result, in metres. ``None`` keeps the CRS of ``highways_gdf``.
     sidewalk_policy
-        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
-        them out, one line per street.
+        How the drawn sidewalks and the road are reconciled. ``"sidewalks"``, the only policy
+        available, puts the drawn sidewalks in the place of the road.
     **rules
         Options of :func:`~walkscape.from_osm.pedestrian_osm_status`: ``carriageways``, ``offset``,
         ``unevidenced_major``, ``unevidenced_tertiary``, ``square_name_patterns``,
@@ -4497,8 +4480,8 @@ def pedestrian_network_from_osm(
     crs
         Projected CRS of the result, in metres. ``None`` takes the local UTM zone.
     sidewalk_policy
-        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
-        them out, one line per street.
+        How the drawn sidewalks and the road are reconciled. ``"sidewalks"``, the only policy
+        available, puts the drawn sidewalks in the place of the road.
     **rules
         Options of :func:`~walkscape.from_osm.pedestrian_osm_status`: ``carriageways``, ``offset``,
         ``unevidenced_major``, ``unevidenced_tertiary``, ``square_name_patterns``,
@@ -4520,8 +4503,7 @@ def pedestrian_network_from_osm(
             "none, pass an empty GeoDataFrame to "
             "pedestrian_network_from_osm_features"
         )
-    if sidewalk_policy == "sidewalks":
-        rules.setdefault("crossings", crossings_from_osm(query, download_method, distance, crs))
-        if download_method == "polygon":
-            rules.setdefault("area", gpd.GeoSeries([query], crs=4326))
+    rules.setdefault("crossings", crossings_from_osm(query, download_method, distance, crs))
+    if download_method == "polygon":
+        rules.setdefault("area", gpd.GeoSeries([query], crs=4326))
     return pedestrian_network_from_osm_features(highways, buildings, crs, sidewalk_policy, **rules)

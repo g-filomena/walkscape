@@ -148,7 +148,7 @@ cityImage's `features_from_osm` and `network_from_lines` (`cityImage>=3.0.0`). T
   the filter keeps can stand for a road's sidewalk**, and every walkway still closes a street.
 - **Ways are cut at junctions first** (`split_at_junctions`), as the rules were tuned on a
   noded network. Nothing is merged or removed: the network is left for `clean_network`.
-- **`sidewalk_policy`** is `"sidewalks"` (default) or `"centrelines"`; `"keep_both"` is gone.
+- **`sidewalk_policy`** has one value, `"sidewalks"`: `"keep_both"` is gone.
 - New public API in `walkscape.from_osm.sidewalks`: `pedestrian_network_from_osm(query, ...)`,
   `pedestrian_network_from_osm_features`, `pedestrian_osm_features`, `pedestrian_osm_status`
   (every line with what each stage made of it), `split_at_junctions`; and

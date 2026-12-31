@@ -803,7 +803,6 @@ The following options are available in `pedestrian_network_from_osm`,
 
 | Option | Default | Effect |
 |---|---|---|
-| `sidewalk_policy` | `"sidewalks"` | `"centrelines"` disables the rules and excludes the mapped sidewalks instead: one line per street |
 | `unevidenced_major` | `"keep"` | `"remove"` applies rule 7 to `secondary` roads and above |
 | `unevidenced_tertiary` | `"keep"` | `"remove"` applies rule 7 to `tertiary` roads |
 | `fill_sidewalks` | `False` | `True` extends the sidewalks that end early ([section 6](#6-roundabouts-and-junctions)) |

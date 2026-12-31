@@ -1893,18 +1893,6 @@ def test_no_sidewalk_is_carried_on_unless_asked():
     assert _fills(_short_sidewalk(fill=False)).empty
 
 
-def test_fill_sidewalks_needs_the_sidewalk_policy():
-    from walkscape.from_osm.sidewalks import pedestrian_osm_status
-
-    with pytest.raises(ValueError, match="fill_sidewalks"):
-        pedestrian_osm_status(
-            _lines([({"highway": "footway"}, [(0, 0), (9, 0)])]),
-            NO_BUILDINGS,
-            sidewalk_policy="centrelines",
-            fill_sidewalks=True,
-        )
-
-
 @pytest.mark.parametrize(
     ("road", "filled"),
     [

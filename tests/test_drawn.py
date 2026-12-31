@@ -64,10 +64,8 @@ def test_the_road_gives_way_to_a_line_on_each_side():
     assert sum(g.length for g in _drawn(status)) == pytest.approx(4400, rel=0.01)
 
 
-def test_it_is_off_unless_asked_for_and_needs_the_sidewalks_policy():
+def test_it_is_off_unless_asked_for():
     assert _of(_run([_street()], buildings=_houses()), name="Street")["in_network"].all()
-    with pytest.raises(ValueError, match="draw_sidewalks"):
-        _run([_street()], sidewalk_policy="centrelines", draw_sidewalks=True)
 
 
 @pytest.mark.parametrize(

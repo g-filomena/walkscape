@@ -203,17 +203,17 @@ PED_NO_EVIDENCE = "noEvidence"
 _FILTER_COLUMNS = ("highway", "area", "foot", "footway", "access", "service", "segregated")
 
 
-def _pedestrian_status(row: pd.Series | dict, drop_sidewalks: bool = False) -> str | None:
+def _pedestrian_status(row: pd.Series | dict) -> str | None:
     """``"yes"``, ``"noEvidence"`` or None (not walkable) for one OSM highway line.
 
     The first match decides: excluded highways, ``area=yes`` (but for the outline of a
     pedestrian area, :data:`AREA_WALKWAY_HIGHWAYS`), a ``foot`` that forbids walking, an
-    ``access`` restriction without a ``foot`` that allows it are out; with ``drop_sidewalks``,
-    so is a ``footway=sidewalk``. A cycleway needs evidence (``segregated=yes|no`` is some).
-    Walkways and living streets are in. Residential, unclassified, tertiary, secondary and
-    primary roads, and alleys, are in, flagged ``noEvidence`` without evidence. Anything else
-    (other service roads, ``*_link``, ``road``) needs evidence: a ``foot`` that allows walking,
-    a ``sidewalk*`` tag saying a sidewalk is there or, on a service road, an open ``access``.
+    ``access`` restriction without a ``foot`` that allows it are out. A cycleway needs evidence
+    (``segregated=yes|no`` is some). Walkways and living streets are in. Residential,
+    unclassified, tertiary, secondary and primary roads, and alleys, are in, flagged
+    ``noEvidence`` without evidence. Anything else (other service roads, ``*_link``, ``road``)
+    needs evidence: a ``foot`` that allows walking, a ``sidewalk*`` tag saying a sidewalk is there
+    or, on a service road, an open ``access``.
     """
     highways = set(_as_tokens(row.get("highway")))
     if not highways or highways & EXCLUDED_HIGHWAY_VALUES:
@@ -232,8 +232,6 @@ def _pedestrian_status(row: pd.Series | dict, drop_sidewalks: bool = False) -> s
         if str(column).startswith("sidewalk"):
             sidewalk.update(_as_tokens(value))
     evidence = foot_ok or bool(sidewalk & SIDEWALK_EVIDENCE_VALUES)
-    if drop_sidewalks and "footway" in highways and "sidewalk" in _as_tokens(row.get("footway")):
-        return None
     if _first_token(row.get("highway")) == "cycleway":
         shared = bool(set(_as_tokens(row.get("segregated"))) & SEGREGATED_VALUES)
         return PED_YES if evidence or shared else None
@@ -248,16 +246,13 @@ def _pedestrian_status(row: pd.Series | dict, drop_sidewalks: bool = False) -> s
     return PED_YES if evidence else None
 
 
-def pedestrian_status(highways_gdf: gpd.GeoDataFrame, drop_sidewalks: bool = False) -> pd.Series:
+def pedestrian_status(highways_gdf: gpd.GeoDataFrame) -> pd.Series:
     """Say for every line whether people may walk on it, from its tags.
 
     Parameters
     ----------
     highways_gdf
         OSM highway lines with their tags.
-    drop_sidewalks
-        If True, a ``footway=sidewalk`` is not walkable either: one line per street, the road
-        centreline.
 
     Returns
     -------
@@ -270,7 +265,7 @@ def pedestrian_status(highways_gdf: gpd.GeoDataFrame, drop_sidewalks: bool = Fal
     ]
     tags = _ensure_columns(pd.DataFrame(highways_gdf[columns]), _FILTER_COLUMNS)
     return pd.Series(
-        [_pedestrian_status(row, drop_sidewalks) for row in tags.to_dict("records")],
+        [_pedestrian_status(row) for row in tags.to_dict("records")],
         index=highways_gdf.index,
         dtype=object,
     )
