@@ -4513,10 +4513,6 @@ def pedestrian_network_from_osm(
     """
     highways = highways_from_osm(query, download_method, distance, crs)
     buildings = buildings_from_osm(query, download_method, distance, crs)
-    if sidewalk_policy == "sidewalks":
-        rules.setdefault("crossings", crossings_from_osm(query, download_method, distance, crs))
-        if download_method == "polygon":
-            rules.setdefault("area", gpd.GeoSeries([query], crs=4326))
     if buildings.empty and not highways.empty:
         # cityImage gives an empty answer when Overpass fails.
         raise ValueError(
@@ -4524,4 +4520,8 @@ def pedestrian_network_from_osm(
             "none, pass an empty GeoDataFrame to "
             "pedestrian_network_from_osm_features"
         )
+    if sidewalk_policy == "sidewalks":
+        rules.setdefault("crossings", crossings_from_osm(query, download_method, distance, crs))
+        if download_method == "polygon":
+            rules.setdefault("area", gpd.GeoSeries([query], crs=4326))
     return pedestrian_network_from_osm_features(highways, buildings, crs, sidewalk_policy, **rules)
