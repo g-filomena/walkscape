@@ -1,0 +1,5 @@
+# Text files have LF line endings on every system: the formatter checks them.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.gpkg binary
