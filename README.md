@@ -44,6 +44,53 @@ was kept. The thresholds that vary across cities, such as the width of a street 
 a sidewalk and its road, are derived from the data of the city under analysis; the rules can therefore
 be applied to any city.
 
+## Selection of the lines
+
+The extraction consists of the following steps:
+
+1. The OpenStreetMap ways are split where they intersect, and all the roads, walkable or not, are grouped
+   into streets, on the basis of their name, direction, distance and of the buildings between them.
+2. The roads that are replaced by mapped lines are removed.
+3. When a part of the network is disconnected as a result, the shortest lines that reconnect it are
+   reinstated.
+4. The lines where walking is not allowed are excluded.
+5. The carriageways of roundabouts, the roads in the middle of junctions and short dead ends are removed.
+6. The lines that were left without a connection are linked to the closest line in front of them, at a
+   mapped crossing when one is available.
+
+In step 2, each road is tested in the following order. The first rule whose conditions are met is applied,
+and its name is stored in the column `removed_by`; when none is met, the road is kept.
+
+| Rule | `removed_by` | The road is removed when |
+|---|---|---|
+| Tunnel | `tunnel` | it is in a tunnel and has no sidewalk tag of its own; tunnels up to 60 m are kept when they connect roads of the network |
+| Confirmed tag | `tagged` | its tags indicate on which sides there is a sidewalk, and a walkway is mapped along at least half of each of them |
+| Middle of the street | `main_carriageway` | it runs between other roads of the same street |
+| Outer road | `side_road` | its street has a road in the middle, and a walkway is mapped along at least half of its outer side |
+| Dual carriageway | `dual_carriageway` | its street has no road in the middle, and a walkway is mapped along at least half of its outer side |
+| Any other road | `sides` | a sidewalk is mapped along at least 80 % of each side, or of one side when the other is tagged as having none |
+| Walked on both sides | `walked_sides` | it can be followed on foot on both sides, along mapped walkways of any type |
+
+For instance, in the following cross-sections `F` is a sidewalk, `C` a road in the middle of its street, `S`
+an outer road, `R` a road in no street, and `x` indicates the lines that are removed:
+
+```
+Boulevard, sidewalks on both sides       F  -  S  -  C  -  C  -  S  -  F
+                                               x     x     x     x
+
+Boulevard, sidewalk on one side          F  -  S  -  C  -  C  -  S
+                                               x     x     x
+
+Ordinary street, sidewalks on both       F  -  R  -  F
+sides                                          x
+
+Ordinary street, sidewalk on one side    F  -  R
+```
+
+In the last case the road is kept, since it represents where people walk on the side without a sidewalk. The
+[manual](https://walkscape.readthedocs.io/en/latest/osm_manual.html) describes all the rules, their
+thresholds and the order in which they are applied.
+
 ## What it leaves to other libraries
 
 - GeoPandas and Shapely: geometries, CRS, spatial joins and file IO;
@@ -87,12 +134,18 @@ edges.to_file("network.gpkg", layer="edges")
 nodes.to_file("network.gpkg", layer="nodes")
 ```
 
-The function returns two GeoDataFrames, projected to the local UTM zone unless a `crs` is passed. The
-edges keep their OpenStreetMap tags. The user can also pass the name of a city
-(`pedestrian_network_from_osm("Kraków, Poland")`), an address or a polygon. The
-[Quickstart](https://walkscape.readthedocs.io/en/latest/quickstart.html) presents the options and the
-other modules; the [manual](https://walkscape.readthedocs.io/en/latest/osm_manual.html) describes all
-the rules.
+The function returns two GeoDataFrames, projected to the local UTM zone unless a `crs` is passed. The user
+can also pass the name of a city (`pedestrian_network_from_osm("Kraków, Poland")`), an address or a
+polygon. The edges keep their OpenStreetMap tags and contain the following columns:
+
+| Column | Description |
+|---|---|
+| `u`, `v`, `length` | the nodes connected by the edge, and its length in metres |
+| `ped` | `yes` when the tags indicate that walking is allowed; `noEvidence` when they do not indicate the opposite |
+| `removed_by`, `kept_by` | for a line that a rule removed or would exclude, the rule and the reason why it is in the network; for a link, how it was added |
+
+The [Quickstart](https://walkscape.readthedocs.io/en/latest/quickstart.html) presents the options and the
+other modules.
 
 ## Limitations
 
