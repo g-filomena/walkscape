@@ -1,114 +1,122 @@
-# From OpenStreetMap to a pedestrian network: how every line is decided
+# Extraction of pedestrian networks from OpenStreetMap: rules and hierarchy
 
-`walkscape.from_osm` turns the streets of OpenStreetMap into a network of what people walk on. Where
-the sidewalks of a street are drawn, they are the network, and the centreline of the road goes. Where
-they are not, the road stays: it is the best description there is of where people walk. Where a road
-that goes leaves a sidewalk ending in nothing, a short link joins it again.
+`walkscape.from_osm` converts the streets of OpenStreetMap into a network of the lines where people
+walk. Where the sidewalks of a street are mapped, they are included in the network and the road
+centreline is removed. Where they are not, the road is kept, since it is the best available
+representation of where people walk. When the removal of a road leaves a sidewalk without a connection, a
+short link is added.
 
-This manual says how that is decided, and in which order. The order matters as much as the rules: it
-is a hierarchy, and most questions of the kind *"why is this line here?"* are answered by which rule
-came first.
+This manual describes the rules on which each decision is based, and the order in which they are
+applied. The order is as relevant as the rules themselves: the presence of a line in the network usually
+depends on which rule was applied first.
 
 1. [Principles](#1-principles)
-2. [The hierarchy at a glance](#2-the-hierarchy-at-a-glance)
-3. [Before any rule: lines, distances, streets](#3-before-any-rule-lines-distances-streets)
-4. [Is this road a duplicate?](#4-is-this-road-a-duplicate)
-5. [Streets in cross-section](#5-streets-in-cross-section)
+2. [Overview of the hierarchy](#2-overview-of-the-hierarchy)
+3. [Input data, line types, distances and streets](#3-input-data-line-types-distances-and-streets)
+4. [Rules for the removal of roads](#4-rules-for-the-removal-of-roads)
+5. [Examples in cross-section](#5-examples-in-cross-section)
 6. [Roundabouts and junctions](#6-roundabouts-and-junctions)
-7. [Links, and what goes back](#7-links-and-what-goes-back)
-8. [Is it walkable?](#8-is-it-walkable)
+7. [Links and reinstated lines](#7-links-and-reinstated-lines)
+8. [Pedestrian filter](#8-pedestrian-filter)
 9. [Pedestrian areas](#9-pedestrian-areas)
-10. [Asking why](#10-asking-why)
+10. [Inspecting the rules applied](#10-inspecting-the-rules-applied)
 11. [Parameters](#11-parameters)
-12. [What it cannot know](#12-what-it-cannot-know)
+12. [Limitations](#12-limitations)
 
 ---
 
 ## 1. Principles
 
-1. **The drawing comes first.** What a road is in its street is read from the lines on the map, never
-   from its class. A `tertiary` that runs where a side road runs is a side road.
-2. **A road goes when something drawn replaces it:** its sidewalks, a cycleway on its outer side, or
-   the outer roads of its street.
-3. **In doubt, the road stays.** No tag and nothing drawn is no reason to remove it.
-4. **Nobody walks in the middle of a junction.** The roads inside a ring of walkways and crossings, and
-   the ring of a roundabout, are not where people walk.
-5. **Crossings are looked for first.** Whatever has to cross a road does it at the crossing drawn as a
-   line, else at the one marked as a point on the road, else at the distance usual in the city.
-6. **Links are plain.** They run straight on or at a right angle: never aslant, through a building, or
-   over a road that is not in the network. Only a crossing may lean, if the street it goes along does.
-7. **A longer way round is no reason to keep a road,** or to bring one back. Only the drawing is.
-8. **No city is special.** How wide a street is, how far a sidewalk stands from its road and how far a
-   crossing is from a roundabout are read from the data of the city itself.
+1. **Geometry has priority over classification.** The role of a road in its street is derived from the
+   lines on the map and not from its class. A `tertiary` road located where a side road would be is
+   treated as a side road.
+2. **A road is removed only when it is replaced by mapped lines**, namely its sidewalks, a cycleway on
+   its outer side, or the outer roads of its street.
+3. **When the information is not sufficient, the road is kept.** The absence of tags and of mapped
+   sidewalks is not a reason to remove a road.
+4. **The middle of a junction is not a walking space.** The roads inside a ring of walkways and
+   crossings, and the ring of a roundabout, are not considered as lines where people walk.
+5. **Mapped crossings have priority.** Any line that has to traverse a road does so at a crossing mapped
+   as a line; if this is not available, at a crossing mapped as a point on the road; otherwise, at the
+   distance that is usual in the city.
+6. **Links are straight or perpendicular.** They never run diagonally, through a building, or over a road
+   that is not in the network. Only a crossing can be oblique, when the street that it follows is.
+7. **The length of a detour is not a criterion** for keeping a road or for reinstating it. Only the
+   mapped geometry is considered.
+8. **The rules are not specific to any city.** The width of the streets, the distance between a sidewalk
+   and its road, and the distance between a crossing and a roundabout are derived from the data of the
+   city under analysis.
 
-## 2. The hierarchy at a glance
+## 2. Overview of the hierarchy
 
-The stages run in this order. Each one works on what the previous ones left.
+The stages are executed in the following order. Each of them is applied to the output of the previous
+ones.
 
-| stage | question | what can happen to a line |
+| Stage | Purpose | Possible outcome |
 |---|---|---|
-| **A. Prepare** | what is there? | ways are cut at junctions; lines, distances and streets are read; the cycleways that can stand for a sidewalk are found |
-| **B. Road by road** | is this road a duplicate of what is drawn beside it? | a road goes ([section 4](#4-is-this-road-a-duplicate)) |
-| **C. Filter and areas** | may people walk here? does this square lead anywhere? | a line that is not walkable stays out ([section 8](#8-is-it-walkable)); loose outlines go ([section 9](#9-pedestrian-areas)) |
-| **D. Doubles** | are there two lines for one path? does this road lead only to motor traffic? | cycleways that replace nothing, roads on a bridge with a footway, ramps and slip roads go ([section 4.3](#43-roads-that-lead-nowhere-on-foot)) |
-| **E. Roundabouts** | how do people walk round it? | the ring goes, and a way round is completed ([section 6.1](#61-roundabouts)) |
-| **F. Junctions** | what is left in the middle? | leftovers and stubs go ([section 6.2](#62-junctions)) |
-| **G. Links** | does a line now end in nothing? | it is joined, straight on or at a right angle ([section 7.1](#71-links)) |
-| **H. Repair and cleaning** | is a side with houses left without a line? is something still loose? | a road goes back ([section 7.2](#72-what-goes-back)); loose ends and islands go ([section 7.3](#73-last-cleaning)) |
-| **I. Crossings and cycleways** | what do the crossings of the map make useless? which cycleways do people need? | crossings are drawn or carried on, the last pieces of road between them go, cycleways come back or go ([section 7.4](#74-with-the-crossings-in-place)) |
+| **A. Preparation** | description of the input data | the ways are split at junctions; line types, distances and streets are identified, along with the cycleways that can replace a sidewalk |
+| **B. Road rules** | identification of the roads that duplicate the lines mapped beside them | a road is removed ([section 4](#4-rules-for-the-removal-of-roads)) |
+| **C. Filter and areas** | identification of the lines where walking is allowed, and of the squares connected to the network | lines that are not walkable are excluded ([section 8](#8-pedestrian-filter)); disconnected outlines are removed ([section 9](#9-pedestrian-areas)) |
+| **D. Duplicates** | identification of lines that represent the same path, and of roads that only lead to motor traffic | cycleways that do not replace any road, roads on a bridge with a footway, ramps and slip roads are removed ([section 4.3](#43-roads-without-pedestrian-continuity)) |
+| **E. Roundabouts** | representation of how people walk around a roundabout | the ring is removed and the path around it is completed ([section 6.1](#61-roundabouts)) |
+| **F. Junctions** | cleaning of the middle of the junctions | remaining pieces and stubs are removed ([section 6.2](#62-junctions)) |
+| **G. Links** | connection of the lines that were left with a loose end | links are added, straight on or at a right angle ([section 7.1](#71-links)) |
+| **H. Repair and cleaning** | verification that no side with houses is left without a line, and that no part is disconnected | a road is reinstated ([section 7.2](#72-reinstated-lines)); loose ends and islands are removed ([section 7.3](#73-final-cleaning)) |
+| **I. Crossings and cycleways** | identification of the lines that are redundant given the mapped crossings, and of the cycleways that pedestrians need | crossings are added or extended, the remaining pieces of road between them are removed, cycleways are reinstated or removed ([section 7.4](#74-crossings-and-cycleways)) |
 
-The filter comes after the roads because one nobody may walk on still shapes its street: the central
-carriageway of a boulevard, `foot=no`, is what makes the roads beside it side roads. It is asked one
-thing beforehand: **a walkway it would reject never stands for a sidewalk.** The cycleway on the outer
-side of a street is the one exception, unless it is closed to walkers
-([section 3.2](#32-what-kind-of-line-it-is)).
+The filter is applied after the road rules because a road where walking is not allowed still contributes
+to the structure of its street: for instance, the central carriageway of a boulevard, tagged `foot=no`,
+is what defines the roads beside it as side roads. The filter is consulted beforehand in one case only:
+**a walkway that it would exclude never replaces a sidewalk.** The only exception is the cycleway on the
+outer side of a street, unless it is closed to pedestrians
+([section 3.2](#32-line-types)).
 
-### When two things disagree
+### Conflicting information
 
-| on one side | on the other | what wins |
+| Information | Conflicting information | Priority |
 |---|---|---|
-| the drawing | the class of the road | the drawing |
-| two roads share a name | a building stands between them | the building: two streets |
-| two roads share a name | a walkway runs between them | the walkway: two streets, unless the street has a road in the middle |
-| a tag says there is a sidewalk | none is drawn there | the drawing: the tag only says where to look |
-| a sidewalk tag confirmed by the drawing | the road's place in its street | the tag |
-| a sidewalk tag that finds nothing | the road is in the middle of its street | the place: the road goes |
-| a road's own sidewalk tags | tags carried from the road it continues | its own |
-| two rules apply to one road | | the first |
-| a rule of stage B removes a road | a part of the network is cut off | the network: the shortest lines go back |
-| the road of a street has no sidewalk tagged or drawn | a cycleway runs on its outer side | the cycleway: it stays and the road goes |
-| a `cycleway` is `foot=no` | a road beside it, whatever its tags | the road: a line closed to walkers never takes the place of one |
-| a cycleway runs between the carriageway and a `service` road | the `service` road has sidewalks in its tags | the `service` road: it is the side of the street |
-| a cycleway is open to walkers | a walkway runs beside it | the walkway along a street; both in a park |
-| `access=no` or `private` | the road is `primary`, `secondary` or `tertiary` | the class: on a main road the tag can be left over from works long finished |
-| a crossing is drawn as a line | another place would make a straighter link | the crossing |
-| a road runs straight through a junction and on | the junction has a ring of walkways round it | the road, unless the ring is all walkways and compact |
-| a rule removes a road | the way round is longer without it | the rule: what replaces the road is drawn, and the road beside it would be a duplicate |
-| the filter says not walkable | a rule kept the line for a reason (`kept_by`) | the rule |
-| nothing is known | | the road stays |
+| the geometry | the class of the road | the geometry |
+| two roads share the same name | a building is located between them | the building: they are two streets |
+| two roads share the same name | a walkway runs between them | the walkway: they are two streets, unless the street has a road in the middle |
+| a tag indicates a sidewalk | no sidewalk is mapped there | the geometry: the tag only indicates where to search |
+| a sidewalk tag confirmed by the geometry | the position of the road in its street | the tag |
+| a sidewalk tag not confirmed by the geometry | the road is in the middle of its street | the position: the road is removed |
+| the sidewalk tags of a road | the tags transferred from the road that it continues | the tags of the road itself |
+| two rules can be applied to the same road | | the first one |
+| a rule of stage B removes a road | a part of the network is disconnected | the network: the shortest lines are reinstated |
+| the road of a street has no sidewalk, tagged or mapped | a cycleway runs on its outer side | the cycleway: it is kept and the road is removed |
+| a `cycleway` is tagged `foot=no` | a road runs beside it, whatever its tags | the road: a line closed to pedestrians never replaces a road |
+| a cycleway runs between the carriageway and a `service` road | the tags of the `service` road indicate sidewalks | the `service` road, which represents the side of the street |
+| a cycleway is open to pedestrians | a walkway runs beside it | the walkway along a street; both in a park |
+| `access=no` or `private` | the road is `primary`, `secondary` or `tertiary` | the class: on a main road the tag may derive from works completed long before |
+| a crossing is mapped as a line | a straighter link could be obtained elsewhere | the crossing |
+| a road runs straight through a junction and continues | the junction is surrounded by a ring of walkways | the road, unless the ring only consists of walkways and is compact |
+| a rule removes a road | the path around it is longer | the rule: the lines that replace the road are mapped, and the road would duplicate them |
+| the filter excludes a line | a rule kept the line for a specific reason (`kept_by`) | the rule |
+| no information is available | | the road is kept |
 
-### The road decision
+### Decision process for a road
 
 ```mermaid
 flowchart TD
-    A(["In a tunnel, no sidewalk tag of its own?"])
-    B(["Sidewalks tagged, and a walkway drawn on every tagged side?"])
-    C(["Where is it in its street?"])
+    A(["In a tunnel, without a sidewalk tag of its own?"])
+    B(["Sidewalks tagged, and a walkway mapped on every tagged side?"])
+    C(["Position in its street?"])
     D(["Walkway or cycleway along its outer side?"])
     E(["Each side has a sidewalk line or is tagged no, at least one line?"])
-    F(["Can it be walked along on both sides, on any drawn walkway?"])
+    F(["Can both sides be walked along mapped walkways?"])
     A -- no --> B -- no --> C
-    A -- "yes, over 60 m" --> A1["goes: tunnel"]
-    B -- yes --> B1["goes: tagged"]
-    C -- "in the middle" --> C1["goes: main_carriageway"]
+    A -- "yes, over 60 m" --> A1["removed: tunnel"]
+    B -- yes --> B1["removed: tagged"]
+    C -- "in the middle" --> C1["removed: main_carriageway"]
     C -- "outer road" --> D
     C -- "in no street" --> E
-    D -- yes --> D1["goes: side_road or dual_carriageway"]
+    D -- yes --> D1["removed: side_road or dual_carriageway"]
     D -- no --> F
     E -- no --> F
-    E -- yes --> E1["goes: sides"]
-    F -- yes --> F1["goes: walked_sides"]
-    F -- no --> K["stays"]
+    E -- yes --> E1["removed: sides"]
+    F -- yes --> F1["removed: walked_sides"]
+    F -- no --> K["kept"]
     classDef gone fill:#fde0dc,stroke:#c62828,color:#000
     classDef kept fill:#dcedc8,stroke:#558b2f,color:#000
     classDef ask fill:#f5f5f5,stroke:#757575,color:#000
@@ -119,225 +127,237 @@ flowchart TD
 
 ---
 
-## 3. Before any rule: lines, distances, streets
+## 3. Input data, line types, distances and streets
 
-### 3.1 What comes in
+### 3.1 Input data
 
-- **Every `highway=*`** of the area, with all its tags, roads closed to pedestrians included.
-- **The buildings** of the area. They are required: they tell the street from the road behind the
-  houses. For that, roofs, carports, underground buildings and anything under 20 m² do not count. An
-  added link goes round all of them.
-- **The crossings marked as points** (`highway=crossing` on a road, but not `crossing=no`). Many crossings
-  are on the map only this way: they say where people cross when no line is drawn.
-- **The area** itself. Outside it the map was not downloaded, so a line that ends there may well go on: it
-  is no dead end. If the area is not given, the ground the lines cover is used, less 100 m.
+The extraction is based on the following datasets:
 
-An OSM way runs through junctions, so every way is first cut at the points it shares with another
-one. Ways that cross without a shared point, such as a bridge over a road, are not cut.
+- **All the `highway=*` lines** of the area with their tags, including the roads closed to pedestrians.
+- **The buildings** of the area. This dataset is mandatory, since it is employed to distinguish a street
+  from the road behind its houses. For this purpose, roofs, carports, underground buildings and any
+  building smaller than 20 m² are not considered. The links added to the network avoid all the buildings.
+- **The crossings mapped as points** (`highway=crossing` on a road, excluding `crossing=no`). Many
+  crossings are only mapped in this way; they indicate where people cross when no line is available.
+- **The area** itself. The data outside the area were not downloaded; a line that ends at its boundary may
+  therefore continue, and is not considered a dead end. When the area is not provided, the extent of the
+  lines is used, reduced by 100 m.
 
-### 3.2 What kind of line it is
+Since an OSM way can run through several junctions, each way is first split at the points that it shares
+with other ways. Ways that cross without a shared point, such as a bridge over a road, are not split.
 
-| kind | tags | can it stand for a sidewalk? |
+### 3.2 Line types
+
+| Type | Tags | Can it replace a road as its sidewalk? |
 |---|---|---|
-| **sidewalk line** | `footway=sidewalk`; a `cycleway` shared with walkers (`foot=yes`, `foot=designated`, `segregated=yes` or `segregated=no`) | yes, always |
-| **generic walkway** | any other `footway`, `pedestrian`, `track`; a `path` with `foot=designated` or `bicycle=designated` | where a tag says there is a sidewalk, or in a city that draws its sidewalks this way |
-| **plain path** | any other `path` | no, but it stays in the network |
+| **sidewalk line** | `footway=sidewalk`; a `cycleway` shared with pedestrians (`foot=yes`, `foot=designated`, `segregated=yes` or `segregated=no`) | yes, always |
+| **generic walkway** | any other `footway`, `pedestrian`, `track`; a `path` with `foot=designated` or `bicycle=designated` | where a tag indicates a sidewalk, or in a city whose sidewalks are mapped in this way |
+| **plain path** | any other `path` | no, but it is kept in the network |
 | **crossing** | `footway=crossing` | no |
-| **plain cycleway** | `cycleway` not shared with walkers | only in the three cases below; otherwise it goes (`plain_cycleway`), unless it joins two parts of the network at the end ([section 7.4](#74-with-the-crossings-in-place)) |
-| **road** | everything else | no |
+| **plain cycleway** | `cycleway` not shared with pedestrians | only in the three cases below; otherwise it is removed (`plain_cycleway`), unless it connects two parts of the network at the end of the process ([section 7.4](#74-crossings-and-cycleways)) |
+| **road** | any other value | no |
 
 A plain cycleway is kept in three cases:
 
-1. **It continues a footpath.** A walkway carries on in line with it at both ends (within 30°), and no
+1. **It continues a footpath.** A walkway continues in line with it at both ends (within 30°), and no
    other walkway runs along it (`kept_by="continues_walkway"`).
-2. **Its own tags say it has a sidewalk** (`sidewalk=right`, `left`, `both`, `yes`), and no walkway is
-   drawn beside it (`kept_by="tagged_cycleway"`).
-3. **It is the outer side of a street** (`kept_by="outer_cycleway"`). Going out from the road there is
-   the cycleway, no walkway on that side, and no other road beyond it. Where nothing is mapped for
-   walkers, the edge of the street is a better place to walk than the carriageway.
+2. **Its own tags indicate a sidewalk** (`sidewalk=right`, `left`, `both`, `yes`), and no walkway is
+   mapped beside it (`kept_by="tagged_cycleway"`).
+3. **It represents the outer side of a street** (`kept_by="outer_cycleway"`). Moving outwards from the
+   road, one finds the cycleway, no walkway on that side, and no other road beyond it. Where no line is
+   mapped for pedestrians, the edge of the street represents where people walk better than the
+   carriageway does.
 
-The third case has limits of its own:
+The third case is subject to further conditions:
 
-- the cycleway stays only where, thanks to it, the road beside it has gone. Elsewhere it is not needed;
-- one tagged `foot=no` never counts: the road stays, whatever its own tags say;
-- where it runs within 8 m of a walkway for half of its length, only one of the two stays
+- the cycleway is kept only where the road beside it was removed because of it; elsewhere it is not
+  necessary;
+- a cycleway tagged `foot=no` is never considered: the road is kept, regardless of its own tags;
+- where the cycleway runs within 8 m of a walkway for half of its length, only one of the two is kept
   (`doubled_line`).
 
-### 3.3 When a walkway is beside a road
+### 3.3 Walkways beside a road
 
-A road is looked at every 10 m, on its left and on its right. A walkway is beside it at a point when
-it runs parallel (within 20°), on that side, and close enough. It does not count when
+The two sides of a road are inspected every 10 m. At each point, a walkway is considered to be beside the
+road when it runs parallel to it (within 20°), on that side, and close enough. A walkway is not
+considered when:
 
-- it only starts past the end of the road;
-- the filter would reject it (`foot=no`, `access=private`);
-- it has a name, and the road has another one. The name of a cycleway does not count ("Main Street
-  cycle path" is no other street), unless a street of the city has that very name;
+- it only starts beyond the end of the road;
+- it would be excluded by the filter (`foot=no`, `access=private`);
+- it has a name that differs from the name of the road. The name of a cycleway is not considered ("Main
+  Street cycle path" does not identify another street), unless a street of the city has that same name;
 - the road is in a tunnel or on a bridge, and the walkway is not.
 
-How close is *close enough* depends on what is known about that side:
+The maximum distance depends on the information available for that side:
 
-| the side | a sidewalk line | a generic walkway |
+| Side | Sidewalk line | Generic walkway |
 |---|---|---|
 | tagged `separate` | 25 m | 25 m |
-| tagged with a sidewalk on it (`yes`, `both`, `left`, `right`) | 25 m | the **usual** distance |
-| the outer side of an outer road, no tag | 25 m | the **longest** distance: a path in the green along the street is its sidewalk |
-| any other, no tag | 25 m | the **middle** distance, and only in a city that draws its sidewalks as generic walkways |
+| tagged with a sidewalk (`yes`, `both`, `left`, `right`) | 25 m | the **usual** distance |
+| outer side of an outer road, without tags | 25 m | the **longest** distance: a path in the green area along the street is its sidewalk |
+| any other side, without tags | 25 m | the **middle** distance, and only in a city whose sidewalks are mapped as generic walkways |
 
-Three distances are measured on the city, from how far its sidewalks stand from their roads:
+Three distances are computed for each city, on the basis of the distance between its sidewalks and their
+roads:
 
-| distance | how many sidewalks are nearer | where the city draws too few | used for |
+| Distance | Share of sidewalks that are closer | Value where the city has too few sidewalks | Used for |
 |---|---|---|---|
-| **middle** | 50 in 100 | 5.8 m | walkways beside a road with no tag |
+| **middle** | 50 in 100 | 5.8 m | walkways beside a road without tags |
 | **usual** | 90 in 100 | 10.4 m | tagged sides, unfinished crossings, squares |
-| **longest** | 95 in 100 | 12.4 m | roads walked on both sides, outer cycleways, all the links of [section 7](#7-links-and-what-goes-back) |
+| **longest** | 95 in 100 | 12.4 m | roads walked on both sides, outer cycleways, all the links of [section 7](#7-links-and-reinstated-lines) |
 
-In eleven European cities the longest distance goes from 11 to 19 m.
+In eleven European cities, the longest distance ranges from 11 to 19 m.
 
-### 3.4 What is a street
+### 3.4 Identification of streets
 
-A boulevard is several roads on the map: carriageways, side roads, the two halves of a dual
-carriageway. They are read together, because what replaces a road depends on its neighbours.
+A boulevard is represented by several roads on the map: carriageways, side roads, the two halves of a dual
+carriageway. These are analysed together, because the lines that replace a road depend on the adjacent
+ones.
 
-**Two roads are one street when** they have the same name, run parallel (within 20°), are no further
-apart than the city's streets are wide, and are side by side over at least half of one of them. An
-unnamed road takes the name of the road of its class that it continues in line.
+**Two roads belong to the same street when** they have the same name, run parallel (within 20°), are not
+further apart than the width of the streets of the city, and are side by side along at least half of one
+of them. A road without a name takes the name of the road of the same class that it continues in line.
 
-**They are not, when**
+**Two roads do not belong to the same street when**:
 
-| | reason | threshold |
+| | Condition | Threshold |
 |---|---|---|
-| 1 | buildings stand between them, whatever else holds | half of the points where they are side by side |
-| 2 | they drift apart, or run at an angle: an access road, a slip road. One that crosses from one road of a street to another is in the middle of it | 8° apart, or 10° on average |
+| 1 | buildings are located between them, regardless of the other conditions | half of the points where they are side by side |
+| 2 | they diverge or run at an angle, as access roads and slip roads do. A road that connects two roads of a street is in the middle of it | 8°, or 10° on average |
 | 3 | a walkway runs between them, and the street has no road in the middle | half of those points |
-| 4 | they share both ends: a bus bay | |
+| 4 | they share both ends, as in the case of a bus bay | |
 
-**Never part of a street:** squares (told by their name), busways, driveways, private service roads,
-roads in a tunnel, and roads that turn back on themselves (over 135° within 50 m).
+**The following are never part of a street:** squares (identified by their name), busways, driveways,
+private service roads, roads in a tunnel, and roads that turn back on themselves (over 135° within 50 m).
 
-**A `service` road never makes a street out of another road.** It can be judged as an outer road itself,
-but a carriageway with car park lanes on both sides is not in the middle of anything.
+**A `service` road never defines another road as part of a street.** It can be considered as an outer road
+itself; however, a carriageway with parking lanes on both sides is not in the middle of a street.
 
-### 3.5 A road's place in its street
+### 3.5 Position of a road in its street
 
-| place | the other roads of the street are |
+| Position | The other roads of the street are |
 |---|---|
-| **middle** | on both sides of it, over at least half of its length |
-| **outer** | on one side only. That is its *inner* side; the other is its *outer* side |
+| **middle** | on both sides of the road, along at least half of its length |
+| **outer** | on one side only. This is the *inner* side of the road; the opposite one is its *outer* side |
 
-Nothing else is needed: neither the class of the road nor its lanes.
+The position does not depend on the class of the road or on its number of lanes.
 
 ---
 
-## 4. Is this road a duplicate?
+## 4. Rules for the removal of roads
 
-### 4.1 The rules
+### 4.1 Rules
 
-Every road is tested in this order. **The first rule that applies decides.** Its name is written in
-the column `removed_by`.
+Each road is tested in the following order. **The first rule whose conditions are met is applied.** Its
+name is stored in the column `removed_by`.
 
-| # | rule | `removed_by` | the road goes when |
+| # | Rule | `removed_by` | The road is removed when |
 |---|---|---|---|
-| 1 | **Tunnel** | `tunnel` | it is in a tunnel and has no sidewalk tag of its own. A short one stays: up to 60 m in all, with a road of the network at both ends (`kept_by="short_tunnel"`). It passes under a building or a railway, and people walk through |
-| 2 | **Confirmed tag** | `tagged` | its tags say on which sides there is a sidewalk, and a walkway runs along at least half of **each** of those sides |
-| 3 | **Middle of the street** | `main_carriageway` | it is in the middle. Always: people walk on the outer roads or on the sidewalks beyond them |
+| 1 | **Tunnel** | `tunnel` | it is in a tunnel and has no sidewalk tag of its own. Short tunnels are kept, up to 60 m in total and with a road of the network at both ends (`kept_by="short_tunnel"`), since they pass under a building or a railway and people walk through them |
+| 2 | **Confirmed tag** | `tagged` | its tags indicate on which sides there is a sidewalk, and a walkway runs along at least half of **each** of those sides |
+| 3 | **Middle of the street** | `main_carriageway` | it is in the middle of its street, in all cases: people walk along the outer roads or along the sidewalks beyond them |
 | 4 | **Outer road** | `side_road` | the street has a road in the middle, and a walkway or an outer cycleway runs along at least half of its outer side |
-| 5 | **Half of a dual carriageway** | `dual_carriageway` | the street has no road in the middle, and the same holds |
-| 6 | **Any other road** | `sides` | each side has a sidewalk line along at least 80 % of it, or is tagged `no`, and at least one has a line |
-| 7 | **No evidence** | `unevidenced` | only on request ([section 11](#11-parameters)): it has no tag and no sidewalk line. By default it stays |
-| 8 | **Walked on both sides** | `walked_sides` | it can be followed on foot from one end to the other on both sides, on drawn walkways of any type, name or tag |
+| 5 | **Half of a dual carriageway** | `dual_carriageway` | the street has no road in the middle, and the same condition is met |
+| 6 | **Any other road** | `sides` | each side has a sidewalk line along at least 80 % of it, or is tagged `no`, and at least one side has a line |
+| 7 | **No evidence** | `unevidenced` | only on request ([section 11](#11-parameters)): it has neither tags nor sidewalk lines. It is kept by default |
+| 8 | **Walked on both sides** | `walked_sides` | it can be followed on foot from one end to the other on both sides, along mapped walkways of any type, name or tag |
 
-### 4.2 The fine print
+### 4.2 Further conditions
 
-- **A tag tells where to look, not what to do.** A road tagged `sidewalk=both` with nothing drawn
-  beside it is not removed by rule 2. It goes on to the next rules.
-- **Some tags travel.** A road with no sidewalk tags takes those of the road it continues in line, when
-  they say that a sidewalk is attached to it (`yes`, `both`, `left`, `right`). They travel up to the
-  first road with tags of its own, and never into or out of a tunnel or a bridge. `separate` does not
-  travel.
-- **`separate` on one side says nothing of the other.** The road then goes only with a walkway drawn
-  on the other side too, or where that side faces another road of its street.
-- **An outer road looks outwards only.** Its inner side faces the rest of the street, where no
-  sidewalk is expected.
-- **Rule 8 asks for sides that can really be walked.** On each side, the walkway must come before the
-  houses and before any other road, must not drift away from the road (8° or more), and must not have a
-  gap that cannot be walked round. A path that leaves for the middle of a park is no side. A sidewalk
-  that stops short is carried on, straight ahead, to the first line in front
-  (`kept_by="sidewalk_link"`); with nothing there, the road stays.
-- **A parking aisle can be a sidewalk.** One that runs along a road like a side road, open to
-  everybody, stands for a tagged sidewalk that is not drawn, and stays in the network
-  (`kept_by="parking_sidewalk"`). A car park's comb of aisles does not.
-- **Some service roads stay as side roads.** A parking aisle, or a service road with neither type nor
-  access tags, that is the outer road of a street with a road in the middle stays when no walkway is
-  drawn along it (`side_road_parking`, `side_road_service`).
+- **Tags indicate where to search for a sidewalk.** A road tagged `sidewalk=both` with no line mapped
+  beside it is not removed by rule 2, and the following rules are tested.
+- **Some tags are transferred.** A road without sidewalk tags takes those of the road that it continues
+  in line, when they indicate a sidewalk attached to the road (`yes`, `both`, `left`, `right`). The tags
+  are transferred up to the first road with tags of its own, and never into or out of a tunnel or a
+  bridge. `separate` is not transferred.
+- **`separate` on one side does not provide information on the other.** In this case, the road is removed
+  only when a walkway is also mapped on the other side, or when that side faces another road of its
+  street.
+- **Only the outer side of an outer road is considered.** Its inner side faces the rest of the street,
+  where no sidewalk is expected.
+- **Rule 8 requires sides that can actually be walked.** On each side, the walkway must be located before
+  the houses and before any other road, must not diverge from the road (8° or more), and must not have a
+  gap that cannot be walked around. A path that leads to the middle of a park is not considered a side. A
+  sidewalk that ends early is extended, straight ahead, to the first line in front of it
+  (`kept_by="sidewalk_link"`); when there is none, the road is kept.
+- **A parking aisle can represent a sidewalk.** When it runs along a road as a side road would, and is open
+  to everyone, it replaces a sidewalk that is tagged but not mapped, and it is kept in the network
+  (`kept_by="parking_sidewalk"`). The parallel aisles of a car park are not considered.
+- **Some service roads are kept as side roads.** A parking aisle, or a service road with neither type nor
+  access tags, that is the outer road of a street with a road in the middle is kept when no walkway is
+  mapped along it (`side_road_parking`, `side_road_service`).
 
-### 4.3 Roads that lead nowhere on foot
+### 4.3 Roads without pedestrian continuity
 
-Some roads have nothing drawn beside them, and yet nobody walks there. They go after the rules above,
-because they are told by what is left of the network around them.
+Some roads have no lines mapped beside them and are nevertheless not used by pedestrians. They are removed
+after the application of the rules above, because their identification depends on the remaining network.
 
-| case | `removed_by` | the road goes when |
+| Case | `removed_by` | The road is removed when |
 |---|---|---|
-| **Bridge** | `bridge` | a walkway is drawn on the same bridge, along at least half of it. Only the walkway stays |
-| **Underpass ramp** | `underpass_ramp` | it runs from the mouth of a tunnel over 60 m long to the first junction, and another line of the network runs within 20 m of it for half of its length |
-| **Motor traffic only** | `motor_only` | at both ends it touches only slip roads, motorways or tunnels |
-| | | or it is half of a dual carriageway and, past one end, goes on only into those, or straight into a `foot=no` road. It goes back to the first junction |
+| **Bridge** | `bridge` | a walkway is mapped on the same bridge, along at least half of it. Only the walkway is kept |
+| **Underpass ramp** | `underpass_ramp` | it runs from the entrance of a tunnel longer than 60 m to the first junction, and another line of the network runs within 20 m of it for half of its length |
+| **Motor traffic only** | `motor_only` | at both ends it is only connected to slip roads, motorways or tunnels |
+| | | or it is half of a dual carriageway and, beyond one end, it only continues into those, or straight into a `foot=no` road. It is removed back to the first junction |
 
-A street that ends at a `trunk` road is not one of these: people do walk along many of them.
+A street that ends at a `trunk` road is not included in these cases, since people do walk along many of
+them.
 
 ---
 
-## 5. Streets in cross-section
+## 5. Examples in cross-section
 
-Each line below is a street seen across, from one side to the other. An `x` marks what goes.
+Each line below represents the cross-section of a street, from one side to the other. The symbol `x`
+indicates the lines that are removed.
 
-| symbol | meaning |
+| Symbol | Meaning |
 |---|---|
 | `F` | sidewalk line |
 | `f` | generic walkway |
-| `y` | cycleway not shared with walkers |
+| `y` | cycleway not shared with pedestrians |
 | `C` | road in the middle |
 | `S` | outer road |
 | `R` | road in no street |
 | `H` | houses, or any other building |
 | `[ ]` | sidewalk tag |
 
-**A boulevard with everything drawn.** The middle goes by rule 3, the outer roads by rule 4.
+**Boulevard with all the sidewalks mapped.** The roads in the middle are removed by rule 3, the outer ones
+by rule 4.
 
 ```
 F  -  S  -  C  -  C  -  S  -  F
       x     x     x     x
 ```
 
-**The same, with nothing drawn on the right.** The outer road on that side is where people walk.
+**Boulevard without a sidewalk on the right.** The outer road on that side represents where people walk.
 
 ```
 F  -  S  -  C  -  C  -  S
       x     x     x
 ```
 
-**A cycleway on the outer side.** With no walkway beyond it, it stays and the outer road goes. Not one
-closed to walkers: there the road stays.
+**Cycleway on the outer side.** When there is no walkway beyond it, the cycleway is kept and the outer
+road is removed. When the cycleway is closed to pedestrians, the road is kept.
 
 ```
 F  -  S  -  C  -  C  -  S  -  y          F  -  S  -  C  -  C  -  S  -  y[foot=no]
       x     x     x     x                      x     x     x           x
 ```
 
-**A path in the green.** Along an outer road it is the sidewalk, even without a tag.
+**Path in a green area.** Along an outer road it is considered as the sidewalk, even without a tag.
 
 ```
 F  -  S  -  C  -  C  -  S  -  f
       x     x     x     x
 ```
 
-**A dual carriageway.** Each half looks at its own outer side (rule 5).
+**Dual carriageway.** Each half is assessed on its own outer side (rule 5).
 
 ```
 F  -  S  -  S  -  F            F  -  S  -  S
       x     x                        x
 ```
 
-**An ordinary street.** One drawn side is not enough, unless the other is tagged as having none
+**Ordinary street.** One mapped side is not sufficient, unless the other is tagged as having no sidewalk
 (rule 6).
 
 ```
@@ -345,38 +365,39 @@ F  -  R  -  F          F  -  R          F  -  R[right=no]
       x                                       x
 ```
 
-**Generic walkways.** With a tag they are the sidewalks (rule 2). Without one the road goes only if
-both can be followed along the whole of it (rule 8).
+**Generic walkways.** When a tag is available they are considered as the sidewalks (rule 2). Otherwise, the
+road is removed only if both can be followed along its entire length (rule 8).
 
 ```
 f  -  R[separate]  -  f          f  -  R  -  f          f  -  R
       x                                x
 ```
 
-**A car park along the road.** A `service` road (`P`) makes no middle: the road is judged by its own sides.
+**Parking along the road.** A `service` road (`P`) does not define a road in the middle: the road is
+assessed on its own sides.
 
 ```
 P  -  R  -  P
 ```
 
-**A tag with nothing drawn.** It keeps no road in the middle of its street, and removes no road
-outside one.
+**Tag without a mapped sidewalk.** The tag is not sufficient to keep a road in the middle of its street, nor
+to remove a road that is in no street.
 
 ```
 S  -  C[both]  -  S            R[both]
       x
 ```
 
-**A road behind the houses.** It has the name of the street but is not part of it. The second
-carriageway is therefore an outer road, with nothing drawn beside it, and stays.
+**Road behind the houses.** It shares the name of the street but it does not belong to it. The second
+carriageway is therefore an outer road, without any line mapped beside it, and it is kept.
 
 ```
 F  -  S  -  S  -  H  -  R
       x
 ```
 
-**A walkway in between.** On its own it parts two roads. In a street with a road in the middle it does
-not.
+**Walkway between two roads.** In general, it separates the two roads. In a street with a road in the middle
+it does not.
 
 ```
 R  -  F  -  R          S  -  F  -  C  -  C  -  S
@@ -387,312 +408,323 @@ R  -  F  -  R          S  -  F  -  C  -  C  -  S
 
 ## 6. Roundabouts and junctions
 
-Once every road has been judged, some pieces make no sense any more on their own.
+Once all the roads have been assessed, some of the remaining pieces are no longer meaningful on their own.
 
-| step | what | effect | limit |
+| Step | Element | Effect | Limit |
 |---|---|---|---|
-| 1. **Gap** | a piece of a street between two removed pieces of it, such as in front of a side street's mouth | goes (`between_removed`) | 40 m in all |
-| 2. **Unfinished crossing** | a crossing drawn only up to a carriageway | is carried on, straight ahead, to the walkway in front (`kept_by="crossing_link"`) | the usual distance |
-| 3. **Roundabout** | the ring and its mouths | go, and the way round is completed ([6.1](#61-roundabouts)) | rings up to 60 m in radius |
-| 4. **Middle of a junction** | the roads inside a ring of walkways and crossings, and what is left of them | go ([6.2](#62-junctions)) | |
-| 5. **Stub** | the end of a street that led only to removed lines | goes ([6.3](#63-stubs)) | 40 m for each stub |
+| 1. **Gap** | a piece of a street between two removed pieces of it, for example in front of the entrance of a side street | it is removed (`between_removed`) | 40 m in total |
+| 2. **Unfinished crossing** | a crossing that is mapped only up to a carriageway | it is extended, straight ahead, to the walkway in front of it (`kept_by="crossing_link"`) | the usual distance |
+| 3. **Roundabout** | the ring and its entrances | they are removed, and the path around them is completed ([6.1](#61-roundabouts)) | rings up to 60 m in radius |
+| 4. **Middle of a junction** | the roads inside a ring of walkways and crossings, and their remaining pieces | they are removed ([6.2](#62-junctions)) | |
+| 5. **Stub** | the end of a street that only led to removed lines | it is removed ([6.3](#63-stubs)) | 40 m for each stub |
 
 ### 6.1 Roundabouts
 
-Nobody walks on the ring of a roundabout. It goes whole, with its mouths (`roundabout`), and people
-walk round it.
+The ring of a roundabout is not a walking space. It is entirely removed, along with its entrances
+(`roundabout`), and is replaced by a path around it.
 
-**What a roundabout is.** A ring tagged `junction=roundabout` or `circular`, or a circle of road
-without the tag, told by its shape. It is no roundabout when there are buildings inside, when it is
-made of `service` roads only, or when fewer than two of its arms lead anywhere (100 m of lines or
-more): that is the turning circle of a dead end, and it stays as it is.
+**Identification.** A roundabout is a ring tagged `junction=roundabout` or `circular`, or a circle of roads
+without the tag, identified by its shape. A ring is not considered a roundabout when there are buildings
+inside it, when it only consists of `service` roads, or when fewer than two of its arms lead to other
+streets (100 m of lines or more). The latter is the turning circle of a dead end, and it is not modified.
 
-**The way round**, in this order:
+**Path around the roundabout.** The following options are assessed in this order:
 
-1. **It is already drawn.** Walkways and crossings make a closed ring about it: no road stays inside.
-2. **It is nearly drawn.** A line of the map that was left out, such as a cycleway, closes it: that line
-   comes in (`kept_by="closes_ring"`), up to 120 m of it. Only the stretch along the ring stays.
-3. **It is drawn in part.** Only the missing sides are added (`kept_by="ring_link"`). They run as far from
-   the carriageway as sidewalks usually do at that roundabout or, where it has too few, at those of the
-   city. Each arm is crossed where its crossing is: the line, else the point on the road, else the
-   usual distance from the ring.
+1. **The path is already mapped.** Walkways and crossings form a closed ring around the roundabout: no road
+   is kept inside.
+2. **The path is almost entirely mapped.** A line of the map that had been excluded, such as a cycleway,
+   closes the ring: that line is included (`kept_by="closes_ring"`), up to 120 m of it. Only the part
+   along the ring is kept.
+3. **The path is partially mapped.** Only the missing sides are added (`kept_by="ring_link"`). Their
+   distance from the carriageway is the one that is usual for the sidewalks at that roundabout or, where
+   these are too few, at the roundabouts of the city. Each arm is traversed at its crossing: the one mapped
+   as a line, or the one mapped as a point on the road; otherwise, at the usual distance from the ring.
 
-A side that would run beside a road of the network (8 m) is not added: that road is the side. Where the
-rings of two roundabouts overlap, only the outline of the two together stays. Where the way round
-cannot join the arms that the ring joined, the roundabout stays as it is.
+A side that would run beside a road of the network (within 8 m) is not added, since that road represents
+the side. Where the rings of two roundabouts overlap, only their joint outline is kept. Where the path
+around the roundabout cannot connect the arms that were connected by the ring, the roundabout is not
+modified.
 
-**Which of the added sides stay.** A side between two arms is there for a reason, or not at all. The
-first line that applies decides.
+**Selection of the added sides.** The first condition that is met determines whether a side between two
+arms is kept.
 
-| # | the side | it |
+| # | Condition: the side | Outcome |
 |---|---|---|
-| 1 | has houses in front, with nothing in between | stays |
-| 2 | has a crossing at both ends, and is no longer than twice the longest distance | stays |
-| 3 | is short (the longest distance at most), with no arm tagged `sidewalk=no` or closed to walkers | stays |
-| 4 | runs beside a road of the network, with only green in between | goes |
-| 5 | runs beside any other road open to walkers | stays |
-| 6 | joins an arm tagged `sidewalk=no`, and none tagged as having a sidewalk | goes |
-| 7 | joins an arm whose mouth is `foot=no` | goes |
-| 8 | is on a circle without the roundabout tag, and no arm has a sidewalk | goes |
-| 9 | is any other | stays |
+| 1 | faces houses, without any other line in between | kept |
+| 2 | has a crossing at both ends, and is not longer than twice the longest distance | kept |
+| 3 | is short (the longest distance at most), and no arm is tagged `sidewalk=no` or closed to pedestrians | kept |
+| 4 | runs beside a road of the network, with only a green area in between | removed |
+| 5 | runs beside any other road open to pedestrians | kept |
+| 6 | connects an arm tagged `sidewalk=no`, and none tagged as having a sidewalk | removed |
+| 7 | connects an arm whose entrance is `foot=no` | removed |
+| 8 | is on a circle without the roundabout tag, and no arm has a sidewalk | removed |
+| 9 | any other side | kept |
 
-Where a side goes, the street may simply end at the roundabout, and no link is drawn from there. A side
-that went comes back if without it a part of the network over 300 m long is cut off, roads tagged
-`sidewalk=no` not counted. It never does where walking is forbidden.
+Where a side is removed, the street may end at the roundabout, and no link is added from there. A removed
+side is reinstated when a part of the network longer than 300 m would otherwise be disconnected, without
+considering roads tagged `sidewalk=no`. It is never reinstated where walking is forbidden.
 
-**Beside the ring.** A road squeezed between the ring and a walkway that runs along the whole of it,
-and joined to walkways at both ends, goes too. One tagged as having a sidewalk stays.
+**Roads beside the ring.** A road located between the ring and a walkway that runs along its entire length,
+and that is connected to walkways at both ends, is also removed. A road tagged as having a sidewalk is
+kept.
 
 ### 6.2 Junctions
 
-Inside a ring of walkways and crossings no road stays (`junction`): people walk round. The ring is read
-from the drawing alone.
+No road is kept inside a ring of walkways and crossings (`junction`), since people walk around it. The ring
+is identified on the basis of the geometry only.
 
-| the ring | what goes | what stays |
+| Ring | Removed | Kept |
 |---|---|---|
-| no wider than a circle of 30 m radius, with 4 pieces of crossing or more, around a point where 3 pieces of road or more meet | all the roads inside | a named street that lies mostly inside, with no walkway beside it |
-| any other closed ring of walkways, around roads that leave in at least three directions | the roads inside | a road that runs straight through and goes on at both ends |
-| the same, all of walkways and compact: within 60 m of radius, no more than three times longer than wide | all the roads inside, the straight one too | |
+| not wider than a circle of 30 m radius, with at least 4 pieces of crossing, around a point where at least 3 pieces of road meet | all the roads inside | a named street that lies mostly inside, without a walkway beside it |
+| any other closed ring of walkways, around roads that leave in at least three directions | the roads inside | a road that runs straight through the ring and continues at both ends |
+| as above, only consisting of walkways and compact: within 60 m of radius, not more than three times longer than wide | all the roads inside, including the straight one | |
 | walkways for at least 40 % of the ring, and a road that passes along the rest | the other roads inside | the road that passes, and any other that runs straight through |
 
-It is not a junction, and nothing goes, when there are houses inside, when only one street meets there,
-or when some point inside is far from every road: that is a garden, or a block with a road around it.
-Nothing goes either if a sidewalk inside the ring was joined only by those roads.
+A ring is not considered a junction, and nothing is removed, when there are houses inside it, when only one
+street meets there, or when some point inside it is far from every road; the latter is a garden, or a block
+surrounded by a road. Nothing is removed either if a sidewalk inside the ring was only connected by those
+roads.
 
-**Leftovers.** Some junctions have no closed ring, and still have pieces of road left in the middle.
-They go when the walkways they touch are already joined there:
+**Remaining pieces.** Some junctions have no closed ring and still include pieces of road in the middle.
+These are removed when the walkways that they touch are already connected there:
 
-- short groups of road pieces that touch only walkways and removed roads (60 m in all);
+- short groups of road pieces that only touch walkways and removed roads (60 m in total);
 - the pieces left between walkways in the middle of the junction, within a circle of 30 m radius;
-- the small triangles where a street splits in two before the crossing;
-- one arm of a fork whose two arms, up to 40 m each, reach the same walkways: the slip road or, if
-  neither is one, the less straight of the two;
-- the last piece of a removed street, between the sidewalk drawn across it and the road that stays,
-  when that sidewalk reaches the same road nearby.
+- the small triangles where a street splits into two before the crossing;
+- one arm of a fork whose two arms, up to 40 m each, reach the same walkways: the slip road or, if neither
+  is one, the less straight of the two;
+- the last piece of a removed street, between the sidewalk mapped across it and the road that is kept, when
+  that sidewalk reaches the same road nearby.
 
-A road that runs straight through (within 30°) and goes on at both sides is no leftover.
+A road that runs straight through (within 30°) and continues on both sides is not considered a remaining
+piece.
 
 ### 6.3 Stubs
 
-The end of a street that led only to removed lines goes, piece by piece (`stub`), up to 40 m. Stubs are
-looked for again after every step that removes something.
+The end of a street that only led to removed lines is removed, piece by piece (`stub`), up to 40 m. Stubs
+are identified again after every step that removes a line.
 
-A piece of street up to 60 m long is a stub too when it has no houses within the longest distance and
-no sidewalk in its tags, and can only be joined at its side, where people already get on foot. These are
-the turning lanes of large junctions.
+A piece of street up to 60 m long is also considered a stub when it has no houses within the longest
+distance and no sidewalk in its tags, and it can only be connected at its side, where people can already
+reach it on foot. These are the turning lanes of large junctions.
 
-Two are not stubs:
+Two cases are not considered stubs:
 
-- the tip of a long street, where it simply carries on into a removed piece of itself;
-- the last stretch of a street that arrives from the side at a road that is gone, if it is longer than
-  the longest distance, carries on straight a road that stays, and no walkway touches it.
+- the tip of a long street, where it simply continues into a removed piece of itself;
+- the last part of a street that reaches a removed road from the side, if it is longer than the longest
+  distance, continues straight from a road that is kept, and is not touched by any walkway.
 
-### 6.4 Sidewalks that stop short
+### 6.4 Incomplete sidewalks
 
-Many drawn sidewalks end before the corner. With `fill_sidewalks=True` (off by default), after step 2,
-such a sidewalk is carried on along its road, at the distance it had, up to the first walkway or street
-it meets. The lines added are deduced, not mapped: they have `kept_by="sidewalk_fill"`.
+Many mapped sidewalks end before the corner. With `fill_sidewalks=True` (off by default), after step 2,
+these sidewalks are extended along their road, at the distance that they had, up to the first walkway or
+street. The lines added are deduced and not mapped, and are identified by `kept_by="sidewalk_fill"`.
 
-It is done only where OpenStreetMap itself says that the sidewalk is there:
+A sidewalk is extended only where OpenStreetMap itself indicates its presence:
 
-- the road is `residential`, the only one of its street, and not a square;
-- a tag of its own says that there is a sidewalk on that side: no tag, no guess;
-- no building stands in the way, and no road that the network left out: a crossing is never invented;
-- no other road runs along the outer side before the buildings. That would be the middle of a wide
-  street, where a walkway often does end where it is drawn.
+- the road is `residential`, it is the only one of its street, and it is not a square;
+- one of its own tags indicates a sidewalk on that side; without a tag, nothing is added;
+- there are neither buildings along the extension nor roads that the network excluded, so that no crossing
+  is introduced;
+- no other road runs along the outer side before the buildings. This would be the middle of a wide street,
+  where a walkway often ends where it is mapped.
 
 ---
 
-## 7. Links, and what goes back
+## 7. Links and reinstated lines
 
 ### 7.1 Links
 
-A road that goes can leave the lines that reached it ending in nothing. They are joined again, in this
-order, each step on what the previous ones left. **The distance** is the longest one of the city
-([section 3.3](#33-when-a-walkway-is-beside-a-road)).
+The removal of a road can leave the lines that reached it with a loose end. These are connected again in the
+following order; each step is applied to the output of the previous ones. **The distance** is the longest
+one of the city ([section 3.3](#33-walkways-beside-a-road)).
 
-| # | what ends in nothing | link | how far | `kept_by` |
+| # | Loose element | Link | Maximum length | `kept_by` |
 |---|---|---|---|---|
-| 1 | the sidewalk of a removed road, at the corner of a street that stays | straight on to that street | the distance | `corner_link` |
-| 2 | a walkway | straight on to a road that stays or, from the middle of a removed road, to the sidewalk in front | the distance | `end_link` |
-| 3 | a road that stays and ends where a removed one began | straight on to the first line; if there is none, across the crossing marked just before its end; else at a right angle to the sidewalks on its sides | the distance | `road_link` |
-| 4 | two walkway ends facing each other (within 30°) | along the removed line that led from one to the other, else straight | twice the distance | `gap_link` |
+| 1 | the sidewalk of a removed road, at the corner of a street that is kept | straight on to that street | the distance | `corner_link` |
+| 2 | a walkway | straight on to a road that is kept or, from the middle of a removed road, to the sidewalk in front of it | the distance | `end_link` |
+| 3 | a road that is kept and ends where a removed one began | straight on to the first line; if there is none, across the crossing marked just before its end; otherwise, at a right angle to the sidewalks on its sides | the distance | `road_link` |
+| 4 | two walkway ends facing each other (within 30°) | along the removed line that connected them, otherwise straight | twice the distance | `gap_link` |
 | 5 | a walkway end beside another walkway | the shortest line | 3 m | `gap_link` |
-| 6 | a walkway end with another walkway across its way (70° or more) | straight on | the distance | `end_link` |
-| 7 | nothing: a kept road and the sidewalk on its other side, at a crossing marked as a point | at a right angle, at the crossing | the distance | `crossing_point_link` |
-| 8 | a street that stops short of a walkway | the removed lines in between come back | twice the distance | `reaches_walkway` |
+| 6 | a walkway end with another walkway across its direction (70° or more) | straight on | the distance | `end_link` |
+| 7 | none: a road that is kept and the sidewalk on its other side, at a crossing mapped as a point | at a right angle, at the crossing | the distance | `crossing_point_link` |
+| 8 | a street that ends before a walkway | the removed lines in between are reinstated | twice the distance | `reaches_walkway` |
 
-**No link is drawn**
+**A link is not added:**
 
 - through a building, over a removed carriageway, or to a line on another level;
-- aslant: it leaves the line it starts from straight on or at a right angle, and never meets the other
-  at less than 45°;
-- where the two are already joined nearby;
-- between two crumbs of network that nothing else reaches;
+- diagonally: it leaves its line straight on or at a right angle, and never meets the other one at less than
+  45°;
+- where the two lines are already connected nearby;
+- between two small pieces of network that are not reached by any other line;
 - along a line tagged `foot=no`.
 
-### 7.2 What goes back
+### 7.2 Reinstated lines
 
-A line that was removed returns in four cases.
+A line that was removed is reinstated in four cases.
 
-| case | `kept_by` |
+| Case | `kept_by` |
 |---|---|
-| **A part of the network is cut off** without it, after the rules of section 4. The fewest, shortest lines that join it again go back | `reconnects` |
-| **A side with houses is left with no line.** In a junction, a removed road with houses in front along 70 % of it, and no walkway or cycleway along more than half | `houses` |
-| **It closes the way round a roundabout** ([6.1](#61-roundabouts)) | `closes_ring` |
-| **It takes a street to the walkway in front** ([7.1](#71-links), 8) | `reaches_walkway` |
+| **A part of the network is disconnected** without it, after the application of the rules of section 4. The smallest set of the shortest lines that reconnect it is reinstated | `reconnects` |
+| **A side with houses is left without a line.** In a junction, a removed road with houses in front of it along 70 % of its length, and no walkway or cycleway along more than half | `houses` |
+| **It closes the path around a roundabout** ([6.1](#61-roundabouts)) | `closes_ring` |
+| **It connects a street to the walkway in front of it** ([7.1](#71-links), 8) | `reaches_walkway` |
 
-- To reconnect, only lines people may walk on go back, and three others: a service road with neither type
-  nor access tags, a private alley, and a cycleway beside a walkway.
-- **`removed_by` is not erased.** A line with both columns filled was removed by the rule in
-  `removed_by` and brought back for the reason in `kept_by`.
-- **A longer way round brings nothing back.** Where the sidewalks are drawn and a crossing is missing
-  on the map, the walk from one corner to the next can be longer than on the ground. The report counts
-  these roads (`removed_detoured`).
+- Only lines where walking is allowed are reinstated to reconnect the network, with three exceptions: a
+  service road with neither type nor access tags, a private alley, and a cycleway beside a walkway.
+- **The column `removed_by` is not overwritten.** A line with both columns filled in was removed by the rule
+  in `removed_by` and reinstated for the reason in `kept_by`.
+- **Detours are not a reason to reinstate a line.** Where the sidewalks are mapped and a crossing is missing,
+  the path from one corner to the next can be longer than it actually is. The number of these roads is
+  included in the report (`removed_detoured`).
 
-### 7.3 Last cleaning
+### 7.3 Final cleaning
 
-What is still loose at the end goes, in this order:
+The elements that are still loose are removed in the following order:
 
-| what | limit | `removed_by` |
+| Element | Limit | `removed_by` |
 |---|---|---|
-| an added link that joins two points already joined on foot, in no more than twice its length | the longest distance | the link is not drawn |
-| the end of a walkway that leads to nothing and touches no road | 5 m | `walkway_stub` |
-| a piece of crossing past a road that stays, ending in nothing | 40 m | `crossing_to_nothing` |
-| an added link with a loose end | | the link is not drawn |
-| a part of the network joined to nothing: traffic islands, lone crossings, courtyards | 300 m in all | `detached` |
+| an added link that connects two points already connected on foot, along not more than twice its length | the longest distance | the link is not added |
+| the end of a walkway that leads to nothing and does not touch any road | 5 m | `walkway_stub` |
+| a piece of crossing beyond a road that is kept, with a loose end | 40 m | `crossing_to_nothing` |
+| an added link with a loose end | | the link is not added |
+| a part of the network without any connection: traffic islands, isolated crossings, courtyards | 300 m in total | `detached` |
 
-### 7.4 With the crossings in place
+### 7.4 Crossings and cycleways
 
-With the network in one piece, the crossings of the map show what is still left over, and it is clear
-which cycleways people need. These steps run last, in this order, and the last cleaning runs again after
-them. "A step" is the longest distance of a sidewalk from its road in the city (`walked`).
+Once the network is connected, the mapped crossings make it possible to identify the lines that are still
+redundant and the cycleways that pedestrians need. The following steps are executed last, in this order, and
+are followed by a further execution of the final cleaning. "A step" is the longest distance between a
+sidewalk and its road in the city (`walked`).
 
-| # | where | what happens | label |
+| # | Element | Effect | Label |
 |---|---|---|---|
-| 1 | the loose ends of a walkway and of a road, one in front of the other | they are joined | `end_link` |
-| 2 | a slip road (`*_link`) with no sidewalk of its own in the tags; an elevator | goes | `slip_road`, `elevator` |
-| 3 | a `service` road with a walkway beside it, even on one side only, for 90 % of its length | goes, with the crumbs that hung from it (20 m) | `walked_sides` |
-| 4 | a road tagged `separate` that no longer goes on at one end | goes, however long | `stub` |
-| 5 | the outline of a traffic island reached only by crossings | goes, and the crossings are joined across it | `junction`, `crossing_link` |
-| 6 | a `service` road with sidewalks in its tags that went because of a cycleway between it and the carriageway | comes back, and the cycleway goes: it is the side of neither | `side_road_service`, `middle_cycleway` |
-| 7 | a cycleway left out, not closed to walkers, with both ends in the network and nothing that does the same: up to 2.2 steps long, over a road; or longer, away from the roads | comes back | `joins_network` |
-| 8 | a cycleway of the network that ends in nothing, with a piece left out ahead of it | goes on along that piece to the first walkway, up to 2.2 steps | `reaches_walkway`, `end_link` |
-| 9 | a square left out because nothing reached it, with crossings marked as points that lead straight to it from a walkway | comes back, with the way over the crossings | `joins_network`, `crossing_point_link` |
-| 10 | a crossing drawn only up to the middle of the road | is carried on to the walkway in front | `crossing_link` |
-| 11 | a crossing marked as a point on a road that went, with a walkway of the map on both sides | is drawn, from one to the other, unless a walkway goes over the road within 2 m of the point | `crossing_point_link` |
-| 12 | the piece of a street left between two walkways, with a crossing within 25 m that joins the same two | goes | `junction` |
-| 13 | the last piece of a street, between the walkway across it and a road that stays, where that road has its crossings marked | goes, and the crossings are drawn. A street that carries on beyond the road needs one on each side | `junction`, `crossing_point_link` |
-| 14 | a walkway drawn over a road within 6 m of a marked crossing, but not a cycleway | goes over it at the crossing | |
-| 15 | a cycleway with no word on walking (`foot`, `segregated`) between two carriageways of a street, each side with a line of its own | goes | `middle_cycleway` |
-| 16 | a cycleway with a walkway within 8 m along half of its length | goes, unless it is a path of a park (below) | `doubled_line` |
-| 17 | a ring of walkways round a junction ([section 6.2](#62-junctions)) closed by an arcade under the houses | the roads inside go, and so does a cycleway with no word on walking | `junction`, `middle_cycleway` |
-| 18 | a junction whose crossings are drawn on every side but do not meet | they are joined straight, end to end, and the roads inside go. At least half of the ring has to be on the map | `crossing_link`, `junction` |
-| 19 | a road whose tags say that its sidewalks are drawn apart (`separate`, or `no` on one side), with a walkway (no plain path) or the other carriageway of the street along 70 % (50 %) of each side that has one, up to 40 m away | goes | `tagged` |
-| 20 | a piece of road up to 2.2 steps long, with no sidewalk in its tags, that people walk round: up to twice its length and a step more, mostly on walkways, with no houses in between | goes | `junction` |
-| 21 | a road that ends in nothing where another went, with a walkway beside 70 % of it | goes, however long | `stub` |
-| 22 | the last piece of a street, up to 2.2 steps from the road it ends on, with only the outline of an area beside it and no other line from one to the other | comes back: a garden is not its sidewalk | `last_piece` |
-| 23 | a road that stays, where the road inside the junction went, joined to no walkway | is joined to the walkway beside it: at a marked crossing within a step, else at its end | `crossing_point_link` |
-| 24 | a walkway that stops in the middle of a road that went | is carried on to the walkway in front | `crossing_link` |
-| 25 | a crossing that led only to a line that went | goes, back to the first junction | `crossing_to_nothing` |
-| 26 | what went on from a line that went because another beside it does the same | is joined to that one; a piece no longer than 2.2 steps with nothing to be joined to goes | `end_link`, `walkway_stub` |
-| 27 | a line put back to join a part that has gone since | goes | `stub` |
+| 1 | the loose ends of a walkway and of a road, one in front of the other | they are connected | `end_link` |
+| 2 | a slip road (`*_link`) without a sidewalk in its own tags; an elevator | removed | `slip_road`, `elevator` |
+| 3 | a `service` road with a walkway beside it, even on one side only, for 90 % of its length | removed, along with the small pieces connected to it (20 m) | `walked_sides` |
+| 4 | a road tagged `separate` that no longer continues at one end | removed, regardless of its length | `stub` |
+| 5 | the outline of a traffic island that is only reached by crossings | removed, and the crossings are connected across it | `junction`, `crossing_link` |
+| 6 | a `service` road with sidewalks in its tags, removed because of a cycleway between it and the carriageway | reinstated, and the cycleway is removed, since it does not represent the side of either road | `side_road_service`, `middle_cycleway` |
+| 7 | an excluded cycleway, not closed to pedestrians, with both ends in the network and no equivalent line: up to 2.2 steps long, over a road; or longer, away from the roads | reinstated | `joins_network` |
+| 8 | a cycleway of the network with a loose end and an excluded piece ahead of it | extended along that piece to the first walkway, up to 2.2 steps | `reaches_walkway`, `end_link` |
+| 9 | a square excluded because it was not connected, with crossings mapped as points that lead straight to it from a walkway | reinstated, along with the path over the crossings | `joins_network`, `crossing_point_link` |
+| 10 | a crossing mapped only up to the middle of the road | extended to the walkway in front of it | `crossing_link` |
+| 11 | a crossing mapped as a point on a removed road, with a mapped walkway on both sides | added, from one walkway to the other, unless a walkway passes over the road within 2 m of the point | `crossing_point_link` |
+| 12 | the piece of a street left between two walkways, with a crossing within 25 m that connects the same two | removed | `junction` |
+| 13 | the last piece of a street, between the walkway across it and a road that is kept, where the crossings of that road are mapped | removed, and the crossings are added. A street that continues beyond the road needs one on each side | `junction`, `crossing_point_link` |
+| 14 | a walkway mapped over a road within 6 m of a mapped crossing, excluding cycleways | moved to the crossing | |
+| 15 | a cycleway without tags on walking (`foot`, `segregated`) between two carriageways of a street, each side of which has a line of its own | removed | `middle_cycleway` |
+| 16 | a cycleway with a walkway within 8 m along half of its length | removed, unless it is a path of a park (see below) | `doubled_line` |
+| 17 | a ring of walkways around a junction ([section 6.2](#62-junctions)) closed by an arcade under the houses | the roads inside are removed, along with any cycleway without tags on walking | `junction`, `middle_cycleway` |
+| 18 | a junction whose crossings are mapped on every side but are not connected | the crossings are connected with straight lines, end to end, and the roads inside are removed. At least half of the ring has to be mapped | `crossing_link`, `junction` |
+| 19 | a road whose tags indicate that its sidewalks are mapped separately (`separate`, or `no` on one side), with a walkway (excluding plain paths) or the other carriageway of the street along 70 % (50 %) of each side that has one, up to 40 m away | removed | `tagged` |
+| 20 | a piece of road up to 2.2 steps long, without a sidewalk in its tags, that people can walk around: up to twice its length plus one step, mostly on walkways, without houses in between | removed | `junction` |
+| 21 | a road with a loose end where another road was removed, with a walkway beside 70 % of it | removed, regardless of its length | `stub` |
+| 22 | the last piece of a street, up to 2.2 steps from the road on which it ends, with only the outline of an area beside it and no other line between the two | reinstated, since a garden does not represent its sidewalk | `last_piece` |
+| 23 | a road that is kept, where the road inside the junction was removed, not connected to any walkway | connected to the walkway beside it: at a mapped crossing within a step, otherwise at its end | `crossing_point_link` |
+| 24 | a walkway that ends in the middle of a removed road | extended to the walkway in front of it | `crossing_link` |
+| 25 | a crossing that only led to a removed line | removed, back to the first junction | `crossing_to_nothing` |
+| 26 | the continuation of a line that was removed because of an equivalent one beside it | connected to the latter; a piece not longer than 2.2 steps that cannot be connected is removed | `end_link`, `walkway_stub` |
+| 27 | a line reinstated to connect a part that was subsequently removed | removed | `stub` |
 
-In steps 15 and 16 a cycleway goes only where all that it joined is still joined nearby.
+In steps 15 and 16 a cycleway is removed only where all the lines that it connected are still connected
+nearby.
 
-**Which cycleways.** People walk on the edge of a street, so a cycleway counts for them there, and not
-between two carriageways. One closed to walkers (`foot=no`) never does. Where there is a walkway beside
-it, one line is enough and the walkway is the one that stays. In a park it is different: a cycleway open
-to walkers (`foot=yes`, `designated` or `permissive`) with no carriageway beside it is a path of its own,
-and it stays beside another path. Not where it is there only to cross a street (over half of it is within a
-step of the carriageways it meets): the crossing beside it is enough.
+**Selection of cycleways.** People walk along the edge of a street. A cycleway is therefore considered when it
+is located there, and not when it runs between two carriageways. A cycleway closed to pedestrians (`foot=no`)
+is never considered. Where a walkway runs beside it, one line is sufficient and the walkway is kept. In a park,
+a cycleway open to pedestrians (`foot=yes`, `designated` or `permissive`) without a carriageway beside it is a
+path of its own, and it is kept even when it runs beside another path. This does not apply when the cycleway
+only serves to cross a street (over half of it is within a step of the carriageways that it meets), since the
+crossing beside it is sufficient.
 
-**The angle of a crossing.** People cross along the street they are following, so a crossing drawn at a
-marked point (11 and 13) is parallel to the street that meets the road there. It is at a right angle to the
-road where no street does, where the street meets it at less than 45°, and where the point is on the
-junction itself.
+**Orientation of crossings.** People cross in the direction of the street that they are following. A crossing
+added at a mapped point (11 and 13) is therefore parallel to the street that meets the road there. It is
+perpendicular to the road where there is no such street, where the street meets the road at less than 45°, and
+where the point is located on the junction itself.
 
-### 7.5 Sidewalks that are only in the tags
+### 7.5 Sidewalks indicated by the tags only
 
-In many cities a residential street says `sidewalk=both` and has nothing drawn beside it. The road stays
-in the network for both its sidewalks, and that is right. With `draw_sidewalks=True` (off by default) it
-gives way to a line on each side (`removed_by="drawn_sidewalks"`), at the very end. **These lines are
-deduced, not mapped**: `kept_by` is `drawn_sidewalk` for the sidewalks and `drawn_crossing` for the
-crossings.
+In many cities, residential streets are tagged `sidewalk=both` and no line is mapped beside them. By default, the
+road is kept in the network and represents both its sidewalks. With `draw_sidewalks=True` (off by default), at
+the end of the process, it is replaced by a line on each side (`removed_by="drawn_sidewalks"`). **These lines are
+deduced and not mapped**: `kept_by` is `drawn_sidewalk` for the sidewalks and `drawn_crossing` for the crossings.
 
-**Which streets.** `residential` roads with a sidewalk on both sides in tags of their own, and neither a
-walkway nor another road beside them. A street with its houses more than 14 m away on both sides stays as
-it is, and so does a short piece (35 m) that has a crossing drawn on both sides. A short piece in the
-middle of a street does as the street does.
+**Selection of the streets.** The option applies to `residential` roads whose own tags indicate a sidewalk on both
+sides, without walkways or other roads beside them. A street whose houses are more than 14 m away on both sides is
+not modified; the same applies to a short piece (35 m) with a crossing mapped on both sides. A short piece in the
+middle of a street is treated as the rest of the street.
 
-**How far from the road.** It depends on the houses, side by side, from one junction to the next:
+**Distance from the road.** It depends on the houses, and it is computed for each side, from one junction to the
+next:
 
-1. sidewalks run at about three quarters of the way from the middle of the road to the houses. The exact
-   share is read from the sidewalks drawn in the same city, for houses up to 6, 8, 10 and 14 m away: where
-   there are gardens in front it is much less;
-2. the houses are taken at their usual distance on that side, and the sidewalk stays clear of the one that
-   stands out most;
-3. a side with no houses within 14 m is as wide as the other. With none on either, the usual distance of
-   the city is used.
+1. sidewalks are located at about three quarters of the distance between the middle of the road and the houses. The
+   exact share is derived from the sidewalks mapped in the same city, for houses up to 6, 8, 10 and 14 m away; where
+   there are front gardens, it is much lower;
+2. the usual distance of the houses on that side is considered, and the sidewalk does not touch the house that
+   protrudes the most;
+3. a side without houses within 14 m is as wide as the other. When there are none on either side, the usual distance
+   of the city is used.
 
-**Where they end.** At a corner the two sidewalks meet in one point. At a road that stays, both reach it, at
-the same point where that is possible. At a dead end they are joined round it. A walkway that ended on the
-road ends at the sidewalk.
+**Ends of the sidewalks.** At a corner, the two sidewalks meet at one point. At a road that is kept, both reach it, at
+the same point where possible. At a dead end, they are connected around it. A walkway that ended on the road ends at
+the sidewalk.
 
-**Crossings.** Each arm of a junction gets one: the line drawn on the map; else a crossing at the point the
-map marks, within 25 m; else a line from corner to corner, or along the other street if the corners do not
-face each other. The last kind is a guess, and may be where nobody has painted anything.
+**Crossings.** Each arm of a junction has one crossing: the line mapped in OpenStreetMap; otherwise, a crossing at the
+mapped point, within 25 m; otherwise, a line from corner to corner, or along the other street if the corners do not
+face each other. The latter is an assumption and may not correspond to an actual crossing.
 
 ---
 
-## 8. Is it walkable?
+## 8. Pedestrian filter
 
-The filter reads the tags of one line at a time. **The first match decides.**
+The filter is based on the tags of each line. **The first condition that is met is applied.**
 
-| # | the line is | result |
+| # | Line | Outcome |
 |---|---|---|
-| 1 | `motorway`, `trunk` and their links, `busway`, `construction`, `proposed`, `raceway` | out |
-| 2 | an area that is not a pedestrian one | out |
-| 3 | `foot` = `no`, `use_sidepath`, `discouraged`, `private` | out |
-| 4 | `access` = `private` or `no`, with no `foot` tag that allows walking | out. On `primary`, `secondary` and `tertiary` roads and their links the tag is not read |
-| 5 | a `cycleway` | in with evidence, with `segregated` = `yes` or `no`, or in one of the three cases of [section 3.2](#32-what-kind-of-line-it-is); otherwise out |
-| 6 | `footway`, `pedestrian`, `path`, `steps`, `corridor`, `track`, `bridleway`, `living_street` | in |
-| 7 | `primary`, `secondary`, `tertiary`, `unclassified`, `residential`, `service=alley` | in |
-| 8 | any other `service` open to the public (`access` = `yes`, `permissive`, `destination`) | in |
-| 9 | anything else: other `service` roads, `*_link`, `road` | in with evidence, otherwise out |
+| 1 | `motorway`, `trunk` and their links, `busway`, `construction`, `proposed`, `raceway` | excluded |
+| 2 | an area that is not a pedestrian one | excluded |
+| 3 | `foot` = `no`, `use_sidepath`, `discouraged`, `private` | excluded |
+| 4 | `access` = `private` or `no`, without a `foot` tag that allows walking | excluded. The tag is not considered on `primary`, `secondary` and `tertiary` roads and their links |
+| 5 | a `cycleway` | included with evidence, with `segregated` = `yes` or `no`, or in one of the three cases of [section 3.2](#32-line-types); otherwise excluded |
+| 6 | `footway`, `pedestrian`, `path`, `steps`, `corridor`, `track`, `bridleway`, `living_street` | included |
+| 7 | `primary`, `secondary`, `tertiary`, `unclassified`, `residential`, `service=alley` | included |
+| 8 | any other `service` open to the public (`access` = `yes`, `permissive`, `destination`) | included |
+| 9 | any other line: other `service` roads, `*_link`, `road` | included with evidence, otherwise excluded |
 
 **Evidence** is a `foot` tag that allows walking (`yes`, `designated`, `permissive`, `destination`,
-`official`) or a `sidewalk*` tag that says there is a sidewalk.
+`official`) or a `sidewalk*` tag that indicates a sidewalk.
 
-**Why `access` is not read on main roads.** A main road is rarely closed to everybody for good, and the tag
-can be left over from works long finished. One that is closed to walkers can be tagged `foot=no`, which is
-always read. A private `residential` road or a private drive is another matter, and stays out.
+**`access` on main roads.** A main road is rarely closed to everyone permanently, and the tag may derive from works
+completed long before. A main road closed to pedestrians can be tagged `foot=no`, which is always considered. Private
+`residential` roads and private drives are excluded.
 
-The column `ped` tells the two degrees of certainty apart: `yes`, or `noEvidence` for a road of row 7
-that has none, and for a line that is in the network only because a rule kept it.
+The column `ped` distinguishes two degrees of certainty: `yes`, or `noEvidence` for a road of row 7 without
+evidence, and for a line that is in the network only because of a rule.
 
 ---
 
 ## 9. Pedestrian areas
 
-A square drawn as an area (`highway=pedestrian` or `footway`, with `area=yes`, or a multipolygon) is
-walked round, along its outline.
+A square mapped as an area (`highway=pedestrian` or `footway`, with `area=yes`, or a multipolygon) is
+represented by its outline.
 
-| case | effect |
+| Case | Effect |
 |---|---|
-| the edge of a hole (a flower bed, a building), or an area on another level, that nothing reaches | goes (`detached_outline`) |
-| a square at street level cut off from the network | gets one link to the nearest line (`kept_by="area_link"`), if it crosses no other road and is no longer than 9 in 10 of the city's sidewalks stand from their roads |
+| the edge of a hole (a flower bed, a building), or an area on another level, that is not connected to any line | removed (`detached_outline`) |
+| a square at street level that is disconnected from the network | one link to the closest line is added (`kept_by="area_link"`), if it does not cross any other road and is not longer than the distance within which 9 in 10 of the city's sidewalks are located from their roads |
 
-The links of the squares, of the unfinished crossings, of the roundabouts and of sections
-[7.1](#71-links) and [7.4](#74-with-the-crossings-in-place) are the **only lines of the network that are
-not in OpenStreetMap**, with the sidewalks carried on if `fill_sidewalks` is on, and those drawn if
-`draw_sidewalks` is. All can be told by `kept_by`.
+The links of the squares, of the unfinished crossings, of the roundabouts and of sections [7.1](#71-links) and
+[7.4](#74-crossings-and-cycleways) are the **only lines of the network that are not in OpenStreetMap**, along with
+the sidewalks extended with `fill_sidewalks` and those added with `draw_sidewalks`. All of them can be identified
+through `kept_by`.
 
 ---
 
-## 10. Asking why
+## 10. Inspecting the rules applied
 
-`pedestrian_osm_status` returns every line, in the network or not, with what each stage made of it:
+`pedestrian_osm_status` returns all the lines, whether they are included in the network or not, along with the
+outcome of each stage:
 
 ```python
 from walkscape.from_osm import (
@@ -705,86 +737,86 @@ status = pedestrian_osm_status(highways, buildings, crossings=crossings)
 status[status["id"] == 123456789].T      # one OSM way, all its pieces
 ```
 
-Read the columns in this order:
+The columns can be read in the following order:
 
-| column | question it answers |
+| Column | Description |
 |---|---|
-| `in_network` | is it in the network? |
-| `removed_by` | which rule took it out? |
-| `kept_by` | why is it in all the same? |
-| `ped` | may people walk there? Empty when the filter says no |
-| `line_class` | what kind of line is it? |
-| `street`, `street_group`, `street_role` | which street, and `middle` or `outer`? |
-| `tag_left`, `tag_right` | what do its tags say of each side? |
-| `sidewalk_carried` | were the tags carried from the road it continues? |
-| `side_left`, `side_right` | what was found on each side: `walkway`, drawn; `no`, tagged as having none; `attached`, tagged on the road and not drawn; `missing`, tagged `separate` and not drawn; `open`, nothing known |
-| `sidewalk_line_left`, `sidewalk_line_right` | along what share of each side? |
-| `side_road_left_out`, `turns_back` | why is it in no street? |
+| `in_network` | whether the line is in the network |
+| `removed_by` | the rule that removed it |
+| `kept_by` | the reason why it was nevertheless kept, or how it was added |
+| `ped` | whether walking is allowed; empty when the filter excludes the line |
+| `line_class` | the type of line |
+| `street`, `street_group`, `street_role` | the street to which it belongs, and its position (`middle` or `outer`) |
+| `tag_left`, `tag_right` | the information provided by its tags for each side |
+| `sidewalk_carried` | whether the tags were transferred from the road that it continues |
+| `side_left`, `side_right` | what was found on each side: `walkway`, mapped; `no`, tagged as having none; `attached`, tagged on the road and not mapped; `missing`, tagged `separate` and not mapped; `open`, no information |
+| `sidewalk_line_left`, `sidewalk_line_right` | the share of each side along which a sidewalk line runs |
+| `side_road_left_out`, `turns_back` | the reason why it does not belong to any street |
 
-| `in_network` | `removed_by` | `kept_by` | meaning |
+| `in_network` | `removed_by` | `kept_by` | Meaning |
 |---|---|---|---|
-| yes | – | – | nothing against it |
-| yes | – | filled | the filter or a rule would leave it out, and a rule kept it |
-| yes | filled | filled | removed, then brought back |
-| no | filled | – | removed by that rule |
+| yes | – | – | no rule excludes the line |
+| yes | – | filled in | the filter or a rule would exclude it, and another rule kept it |
+| yes | filled in | filled in | removed, and subsequently reinstated |
+| no | filled in | – | removed by that rule |
 | no | – | – | not walkable |
 
-Every value of `removed_by`:
+Values of `removed_by`:
 
-| `removed_by` | section |
+| `removed_by` | Section |
 |---|---|
-| `tunnel`, `tagged`, `main_carriageway`, `side_road`, `dual_carriageway`, `sides`, `unevidenced`, `walked_sides` | [4.1](#41-the-rules) |
-| `plain_cycleway`, `doubled_line` | [3.2](#32-what-kind-of-line-it-is), [7.4](#74-with-the-crossings-in-place) |
-| `middle_cycleway` | [7.4](#74-with-the-crossings-in-place) |
-| `bridge`, `underpass_ramp`, `motor_only` | [4.3](#43-roads-that-lead-nowhere-on-foot) |
-| `between_removed`, `roundabout`, `junction`, `stub` | [6](#6-roundabouts-and-junctions), [7.4](#74-with-the-crossings-in-place) |
-| `slip_road`, `elevator` | [7.4](#74-with-the-crossings-in-place) |
-| `walkway_stub`, `crossing_to_nothing`, `detached` | [7.3](#73-last-cleaning) |
+| `tunnel`, `tagged`, `main_carriageway`, `side_road`, `dual_carriageway`, `sides`, `unevidenced`, `walked_sides` | [4.1](#41-rules) |
+| `plain_cycleway`, `doubled_line` | [3.2](#32-line-types), [7.4](#74-crossings-and-cycleways) |
+| `middle_cycleway` | [7.4](#74-crossings-and-cycleways) |
+| `bridge`, `underpass_ramp`, `motor_only` | [4.3](#43-roads-without-pedestrian-continuity) |
+| `between_removed`, `roundabout`, `junction`, `stub` | [6](#6-roundabouts-and-junctions), [7.4](#74-crossings-and-cycleways) |
+| `slip_road`, `elevator` | [7.4](#74-crossings-and-cycleways) |
+| `walkway_stub`, `crossing_to_nothing`, `detached` | [7.3](#73-final-cleaning) |
 | `detached_outline` | [9](#9-pedestrian-areas) |
-| `drawn_sidewalks` | [7.5](#75-sidewalks-that-are-only-in-the-tags) |
+| `drawn_sidewalks` | [7.5](#75-sidewalks-indicated-by-the-tags-only) |
 
-Every value of `kept_by`:
+Values of `kept_by`:
 
-| `kept_by` | in OpenStreetMap? | section |
+| `kept_by` | In OpenStreetMap | Section |
 |---|---|---|
-| `continues_walkway`, `tagged_cycleway`, `outer_cycleway` | yes | [3.2](#32-what-kind-of-line-it-is) |
-| `short_tunnel`, `parking_sidewalk`, `side_road_parking`, `side_road_service` | yes | [4](#4-is-this-road-a-duplicate) |
-| `reconnects`, `houses`, `closes_ring`, `reaches_walkway` | yes | [7.2](#72-what-goes-back) |
-| `joins_network`, `last_piece` | yes | [7.4](#74-with-the-crossings-in-place) |
-| `crossing_link`, `sidewalk_link`, `sidewalk_fill` | no: a drawn line carried on | [4.2](#42-the-fine-print), [6](#6-roundabouts-and-junctions) |
+| `continues_walkway`, `tagged_cycleway`, `outer_cycleway` | yes | [3.2](#32-line-types) |
+| `short_tunnel`, `parking_sidewalk`, `side_road_parking`, `side_road_service` | yes | [4](#4-rules-for-the-removal-of-roads) |
+| `reconnects`, `houses`, `closes_ring`, `reaches_walkway` | yes | [7.2](#72-reinstated-lines) |
+| `joins_network`, `last_piece` | yes | [7.4](#74-crossings-and-cycleways) |
+| `crossing_link`, `sidewalk_link`, `sidewalk_fill` | no: extension of a mapped line | [4.2](#42-further-conditions), [6](#6-roundabouts-and-junctions) |
 | `ring_link` | no | [6.1](#61-roundabouts) |
-| `corner_link`, `end_link`, `road_link`, `gap_link`, `crossing_point_link` | no | [7.1](#71-links), [7.4](#74-with-the-crossings-in-place) |
-| `drawn_sidewalk`, `drawn_crossing` | no | [7.5](#75-sidewalks-that-are-only-in-the-tags) |
+| `corner_link`, `end_link`, `road_link`, `gap_link`, `crossing_point_link` | no | [7.1](#71-links), [7.4](#74-crossings-and-cycleways) |
+| `drawn_sidewalk`, `drawn_crossing` | no | [7.5](#75-sidewalks-indicated-by-the-tags-only) |
 | `area_link` | no | [9](#9-pedestrian-areas) |
 
-`attrs["sidewalk_report"]`, on this table and on the edges of the network, counts pieces and
-kilometres for every value of `removed_by` and `kept_by`, what the filter left out by class, and the
-distances read from the city. `separate_left` deserves a look: it counts the roads tagged `separate`
-that are still there, which is where the map or the rules may be wrong.
+`attrs["sidewalk_report"]`, available both in this table and in the edges of the network, contains the number of lines
+and the kilometres for each value of `removed_by` and `kept_by`, the lines excluded by the filter by class, and the
+distances derived from the city. The user should pay particular attention to `separate_left`, namely the number of
+roads tagged `separate` that are still in the network, since these may indicate errors in the map or in the rules.
 
 ---
 
 ## 11. Parameters
 
-Options of `pedestrian_network_from_osm`, `pedestrian_network_from_osm_features` and
-`pedestrian_osm_status`:
+The following options are available in `pedestrian_network_from_osm`,
+`pedestrian_network_from_osm_features` and `pedestrian_osm_status`:
 
-| option | default | effect |
+| Option | Default | Effect |
 |---|---|---|
-| `sidewalk_policy` | `"sidewalks"` | `"centrelines"` skips the rules and drops the drawn sidewalks instead: one line per street |
+| `sidewalk_policy` | `"sidewalks"` | `"centrelines"` disables the rules and excludes the mapped sidewalks instead: one line per street |
 | `unevidenced_major` | `"keep"` | `"remove"` applies rule 7 to `secondary` roads and above |
 | `unevidenced_tertiary` | `"keep"` | `"remove"` applies rule 7 to `tertiary` roads |
-| `fill_sidewalks` | `False` | `True` carries on the sidewalks that stop short ([section 6](#6-roundabouts-and-junctions)) |
-| `draw_sidewalks` | `False` | `True` draws the sidewalks of the residential streets that have them only in the tags ([section 7.5](#75-sidewalks-that-are-only-in-the-tags)) |
-| `offset` | read from the city | how wide a street can be, in metres |
-| `carriageways` | none | roads missing from the download that still shape a street |
-| `crossings` | downloaded | the crossings marked as points. With lines you already have, take them from `crossings_from_osm`; without them, people cross at the usual distance from a junction |
-| `area` | the polygon asked for, else the ground the lines cover | where the data is complete ([section 3.1](#31-what-comes-in)) |
-| `square_name_patterns` | Italian, French, Spanish, Catalan, Polish, English, German | how squares are recognised |
+| `fill_sidewalks` | `False` | `True` extends the sidewalks that end early ([section 6](#6-roundabouts-and-junctions)) |
+| `draw_sidewalks` | `False` | `True` adds the sidewalks of the residential streets where they are only indicated by the tags ([section 7.5](#75-sidewalks-indicated-by-the-tags-only)) |
+| `offset` | derived from the city | maximum width of a street, in metres |
+| `carriageways` | none | roads that are not in the downloaded data but contribute to the structure of a street |
+| `crossings` | downloaded | the crossings mapped as points. When the lines are provided by the user, they can be obtained with `crossings_from_osm`; without them, crossings are located at the usual distance from a junction |
+| `area` | the polygon passed, otherwise the extent of the lines | the area where the data are complete ([section 3.1](#31-input-data)) |
+| `square_name_patterns` | Italian, French, Spanish, Catalan, Polish, English, German | patterns that identify the names of squares |
 
-Distances and angles are constants of `walkscape/from_osm/sidewalks.py`:
+Distances and angles are defined as constants in `walkscape/from_osm/sidewalks.py`:
 
-| constant | value | used in |
+| Constant | Value | Used in |
 |---|---|---|
 | `SIDEWALK_MAX_OFFSET` | 25 m | 3.3 |
 | `SIDEWALK_MAX_ANGLE` | 20° | 3.3, 3.4 |
@@ -794,12 +826,12 @@ Distances and angles are constants of `walkscape/from_osm/sidewalks.py`:
 | `SIDEWALK_WALKED_PERCENTILE`, `SIDEWALK_WALKED_FALLBACK` | 95, 12.4 m | 3.3 (the longest distance), rule 8, sections 6 and 7 |
 | `SIDEWALK_ATTACHED_PERCENTILE`, `SIDEWALK_ATTACHED_FALLBACK` | 90, 10.4 m | 3.3 (the usual distance), sections 6 and 9 |
 | `SIDEWALK_UNTAGGED_PERCENTILE`, `SIDEWALK_UNTAGGED_FALLBACK` | 50, 5.8 m | 3.3 (the middle distance) |
-| `WALKED_CORNER` | 35 m | rule 8: how much may be missing at an end of the road, where the walkway turns the corner |
-| `WALKED_ROUND`, `WALKED_SLACK` | 1.5, 15 m | rule 8: how a gap in the walkway may be walked round |
+| `WALKED_CORNER` | 35 m | rule 8: maximum part that can be missing at one end of the road, where the walkway turns the corner |
+| `WALKED_ROUND`, `WALKED_SLACK` | 1.5, 15 m | rule 8: maximum detour around a gap in the walkway |
 | `CYCLEWAY_CONTINUATION_MAX_ANGLE` | 30° | 3.2 |
 | `TUNNEL_SHORT_LENGTH` | 60 m | 4.1, 4.3 |
 | `STREET_MIN_ALONGSIDE` | 0.5 | 3.4, 3.5 |
-| `STREET_FALLBACK_OFFSET` | 40 m | 3.4, where the city has too few parallel roads to tell |
+| `STREET_FALLBACK_OFFSET` | 40 m | 3.4, where the city has too few parallel roads |
 | `STREET_MAX_SEPARATED` | 0.5 | 3.4 |
 | `BUILDING_MIN_AREA` (in `_osm.py`) | 20 m² | 3.1 |
 | `SIDE_ROAD_MAX_DIVERGENCE`, `SIDE_ROAD_MAX_MEAN_ANGLE` | 8°, 10° | 3.4 |
@@ -812,53 +844,53 @@ Distances and angles are constants of `walkscape/from_osm/sidewalks.py`:
 | `FILL_MAX_ANGLE` | 30° | section 6, `fill_sidewalks` |
 | `DETOUR_RATIO`, `DETOUR_SLACK` | 1.5, 50 m | section 7, only for the count in the report |
 
-Roundabouts, junctions and links have fixed distances of their own, few on purpose. The rest is read
-from the city.
+Roundabouts, junctions and links are also based on a limited number of fixed distances. All the others are
+derived from the city.
 
-| what | value | section |
+| Element | Value | Section |
 |---|---|---|
 | another line runs beside an underpass ramp | 20 m | 4.3 |
 | radius of a roundabout, at most | 60 m | 6.1 |
-| where the crossing of an arm is looked for, from the ring: drawn as a line, marked as a point | 40 m, 30 m | 6.1 |
-| lines of the map that may close the way round | 120 m | 6.1 |
-| a side brought back because it holds the network together | 300 m of network | 6.1 |
+| search distance from the ring for the crossing of an arm: mapped as a line, mapped as a point | 40 m, 30 m | 6.1 |
+| lines of the map that can close the path around a roundabout | 120 m | 6.1 |
+| a side reinstated to keep the network connected | 300 m of network | 6.1 |
 | a ring is compact | 60 m of radius, 3 times longer than wide | 6.2 |
 | a road runs straight on | 30° | 6.2, 6.3 |
-| a stub; one with no houses and no sidewalk, joined only at its side | 40 m, 60 m | 6.3 |
+| a stub; a stub without houses and sidewalks, only connected at its side | 40 m, 60 m | 6.3 |
 | two walkway ends face each other | 30° | 7.1 |
-| a walkway lies across the way | 70° | 7.1 |
+| a walkway lies across the direction of another | 70° | 7.1 |
 | a walkway end is beside another walkway | 3 m | 7.1 |
 | a loose walkway end | 5 m | 7.3 |
 | a loose part of the network | 300 m | 7.3 |
-| a `service` road is the double of the walkway beside it | 90 % of its length | 7.4 |
-| from a crossing to the street that is crossed with it | 25 m | 7.4 |
+| a `service` road duplicates the walkway beside it | 90 % of its length | 7.4 |
+| from a crossing to the street that is traversed with it | 25 m | 7.4 |
 | a walkway is moved to a crossing | 6 m | 7.4 |
-| a walkway over the road is the crossing marked beside it | 2 m | 7.4 |
+| a walkway over the road corresponds to the crossing mapped beside it | 2 m | 7.4 |
 | over a road and its two edges; a last piece of street or of cycleway | 2.2 times `walked` | 7.4 |
 | a side of a road tagged `separate` has its walkway, or the other carriageway | 70 %, 50 % of its length | 7.4 |
 | houses in front of a street | 14 m | 7.5 |
-| sidewalks of the city needed to read its share; the share where they are too few | 50 points, 0.74 | 7.5 |
+| sidewalks of the city necessary to derive the share; share where these are too few | 50 points, 0.74 | 7.5 |
 | the crossing of an arm, from the junction | 25 m | 7.5 |
 
 ---
 
-## 12. What it cannot know
+## 12. Limitations
 
-- **What is not drawn.** The rules choose among the lines of OpenStreetMap. Where a city has no
-  sidewalks on the map, its network is made of roads.
-- **Streets without a name.** Parallel roads are recognised as one street by their name. Two unnamed
-  carriageways are judged one by one.
-- **Missing buildings.** Where they are not mapped, a road behind the houses with the name of the
-  street counts as part of it.
-- **Where people cross, if nothing says so.** A crossing is in the network when it is drawn, or when it is
-  marked as a point between a kept road and a sidewalk. Round a roundabout with no crossing on the map,
-  its place is a guess: the usual distance from the ring.
-- **Where the sidewalks of the tags are.** `draw_sidewalks` puts them where they usually are, given the
-  houses. A street with trees, parking bays or front gardens of its own can be different.
-- **What is closed on the ground.** A gate, a building site or a private road without its tag looks like
-  any other line. A `foot=no` that is wrong keeps people out until the map is corrected.
-- **What a link crosses.** Links avoid buildings and roads. A wall, a fence or a flight of steps that is
-  not on the map is not seen.
+- **Lines that are not mapped.** The rules select among the lines of OpenStreetMap. Where the sidewalks of a city
+  are not mapped, its network consists of roads.
+- **Streets without a name.** Parallel roads are identified as one street on the basis of their name. Two
+  carriageways without a name are assessed separately.
+- **Missing buildings.** Where the buildings are not mapped, a road behind the houses that has the name of the
+  street is considered part of it.
+- **Crossings that are not mapped.** A crossing is in the network when it is mapped as a line, or as a point between
+  a road that is kept and a sidewalk. Around a roundabout without mapped crossings, its position is an assumption,
+  based on the usual distance from the ring.
+- **Position of the sidewalks that are only tagged.** `draw_sidewalks` locates them where they usually are, given the
+  position of the houses. Streets with trees, parking bays or front gardens may differ.
+- **Restrictions that are not mapped.** A gate, a construction site or a private road without the corresponding tag
+  cannot be distinguished from any other line. An incorrect `foot=no` excludes a line until the map is corrected.
+- **Obstacles along the links.** The links avoid buildings and roads. Walls, fences or steps that are not mapped are
+  not considered.
 
-The network is not simplified either: pseudo-nodes and real dead ends are left as they are, for
-`clean_network` of cityImage or for whoever uses it.
+The network is not simplified: pseudo-nodes and actual dead ends are kept, and can be removed with the function
+`clean_network` of cityImage.

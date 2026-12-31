@@ -4,16 +4,14 @@
 
 ## Purpose
 
-`walkscape` decides, street by street, which lines of OpenStreetMap describe where people walk: the drawn sidewalks where there are any, the road where there are none. It then measures along the network it has made: which street each edge belongs to, and how open that street is.
+`walkscape` derives pedestrian networks from OpenStreetMap, by identifying the lines that represent where people walk in each street: the mapped sidewalks, where these are available, or the road centreline. It also associates the edges of the network with streets and street classes, and measures the openness of the streets.
 
-It builds on cityImage, OSMnx, GeoPandas and Shapely rather than replacing them. Downloads, spatial operations and the joining of lines into a network are theirs; the rules, the links they add and the report of every decision are walkscape's.
+It builds on GeoPandas, Shapely, OSMnx and cityImage. The download of the data, the spatial operations and the construction of nodes and edges are based on these libraries, whereas the rules, the links added to the network and the report of the rules applied to each line are implemented in walkscape.
 
-## Citing
+## Citation
 
-If you use `walkscape` in your research, please cite it:
-
-> Filomena, G. (2026). *walkscape: pedestrian networks from OpenStreetMap* (version 0.7.0) [Computer software]. https://github.com/g-filomena/walkscape
+Filomena, G. (2026). *walkscape: pedestrian networks from OpenStreetMap* (version 0.7.0) [Computer software]. https://github.com/g-filomena/walkscape
 
 ## Terms and conditions
 
-The code is under [GPL-3.0-or-later](https://github.com/g-filomena/walkscape/blob/main/LICENSE). The networks are made from OpenStreetMap data, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.
+walkscape is distributed under the GNU General Public License v3.0 or later. The networks are derived from OpenStreetMap data, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.
