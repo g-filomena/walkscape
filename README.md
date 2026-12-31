@@ -1,12 +1,15 @@
 # walkscape
 
+[![Actions Status](https://github.com/g-filomena/walkscape/actions/workflows/tests.yml/badge.svg)](https://github.com/g-filomena/walkscape/actions)
+[![PyPI](https://img.shields.io/pypi/v/walkscape.svg)](https://pypi.org/project/walkscape/)
+[![Documentation Status](https://img.shields.io/readthedocs/walkscape/latest?label=docs)](https://walkscape.readthedocs.io/en/latest/?badge=latest)
 [![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](https://github.com/g-filomena/walkscape/blob/main/LICENSE)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
 **Pedestrian networks from OpenStreetMap that follow the sidewalks, not the roads.**
 
-![The same streets twice: on the left every walkable line of OpenStreetMap, with a road centreline between each pair of sidewalks; on the right the walkscape network, where those centrelines are gone.](docs/before_after.png)
+![The same streets twice: on the left every walkable line of OpenStreetMap, with a road centreline between each pair of sidewalks; on the right the walkscape network, where those centrelines are gone.](https://raw.githubusercontent.com/g-filomena/walkscape/main/docs/before_after.png)
 
 *A part of Kraków. Nearly all of the 3.2 km of sidewalks, crossings and paths stay, and some that stopped
 short are joined up; the road centrelines go from 2.3 to 1.0 km. Most of those left are streets where no
@@ -27,10 +30,12 @@ the sidewalks somebody has mapped are lost.
 The rules hold for any city. Distances are in metres, and the ones that change from place to place, such as
 how wide a street is, are read from the city's own data.
 
+For the full documentation, see the [walkscape documentation](https://walkscape.readthedocs.io/en/latest/).
+
 ## Install
 
 ```bash
-python -m pip install "walkscape[streets] @ git+https://github.com/g-filomena/walkscape.git"
+python -m pip install "walkscape[streets]"
 ```
 
 Python 3.10 or later. The extra `streets` brings [`cityImage`](https://github.com/g-filomena/cityImage),
@@ -86,7 +91,7 @@ The network is not simplified. To drop pseudo-nodes and dead ends, use `clean_ne
    is one on the map.
 
 When in doubt, the road stays. The full hierarchy, with every rule, distance and example, is in the
-**[manual](https://github.com/g-filomena/walkscape/blob/main/docs/osm_manual.md)**.
+**[manual](https://walkscape.readthedocs.io/en/latest/osm_manual.html)**.
 
 ### Asking why
 
@@ -115,7 +120,7 @@ The same count, in pieces and kilometres for each rule, is in `edges.attrs["side
 | `fill_sidewalks=True` | `False` | carries on the sidewalks that stop before the corner, only along residential roads tagged as having one on that side; the lines added are marked `kept_by="sidewalk_fill"` |
 | `draw_sidewalks=True` | `False` | draws both sidewalks, and the crossings, of the residential streets that have them only in the tags (`sidewalk=both`), in the place of the road; the lines are deduced, and marked `kept_by="drawn_sidewalk"` and `"drawn_crossing"` |
 
-The [others](https://github.com/g-filomena/walkscape/blob/main/docs/osm_manual.md#11-parameters) are in the
+The [others](https://walkscape.readthedocs.io/en/latest/osm_manual.html#11-parameters) are in the
 manual.
 
 ## Streets and openness
@@ -165,7 +170,7 @@ Issues and suggestions are welcome, best of all with the `id` of the OpenStreetM
 git clone https://github.com/g-filomena/walkscape.git
 cd walkscape
 python -m pip install -e ".[streets,test]"
-python -m pytest tests/
+pytest
 ```
 
 ## Citing

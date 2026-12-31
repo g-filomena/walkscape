@@ -430,7 +430,7 @@ class Lines:
 
     @staticmethod
     def _rows(rows) -> np.ndarray:
-        if getattr(rows, "dtype", None) == bool:
+        if getattr(rows, "dtype", None) == bool:  # noqa: E721 (a numpy dtype, not a type)
             return np.flatnonzero(rows)
         return np.unique(np.asarray(list(rows), dtype=int))
 

@@ -39,8 +39,8 @@ tag only as far as half of them do, and only in a city that draws its sidewalks 
 generic walkways. Both distances are read from the city (:func:`sidewalk_limits`),
 with a fallback for one that draws too few.
 
-**Streets.** Roads of the same name running side by side are one street: a corso, its
-controviali, the two carriageways of a dual carriageway. The roads the pedestrian filter
+**Streets.** Roads of the same name running side by side are one street: a boulevard, its
+side roads, the two carriageways of a dual carriageway. The roads the pedestrian filter
 left out (``foot=no``) take part; a busway, a driveway or a private service road never does,
 nor a square (:data:`SQUARE_NAME_PATTERNS`). A road's place across its street is read from
 the drawing alone, never from its class (:func:`_streets`): with others of the street on both
@@ -1542,7 +1542,7 @@ def _continued_cycleways(node: np.ndarray, leave: np.ndarray, at: dict, plain: n
             if len(terminals) != 2:
                 continue  # a loop
             ok = all(
-                any(pedestrian[j] and not (j == i) and _in_line(leave[i, e], leave[j, f],
+                any(pedestrian[j] and j != i and _in_line(leave[i, e], leave[j, f],
                                                                   max_angle)
                     for j, f in at.get(int(node[i, e]), []))
                 for i, e in terminals)
@@ -3088,12 +3088,21 @@ NETWORK_COLUMNS = ("element", "id", "name", "highway", "ped", "lit", "foot", "fo
 
 
 def split_at_junctions(lines: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """OSM ways cut at every vertex they share with another way: one row per stretch from
-    junction to junction, with the tags of its way.
+    """Cut OSM ways at every vertex they share with another way.
 
     An OSM way runs through junctions; the rules judge a road stretch by stretch (what is beside
     it, the road it continues in line), as on a network. Ways that cross without a shared
     vertex (a bridge over a road) are not cut. Nothing is merged and nothing is removed.
+
+    Parameters
+    ----------
+    lines
+        OSM lines with their tags.
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        One row per stretch from junction to junction, with the tags of its way.
     """
     lines = lines[lines.geometry.notna()].explode(index_parts=False)
     lines = lines[lines.geometry.geom_type.eq("LineString") & ~lines.geometry.is_empty]
@@ -3108,7 +3117,7 @@ def split_at_junctions(lines: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     starts = np.r_[0, np.flatnonzero(np.diff(owner)) + 1]
     ends = np.r_[starts[1:], len(owner)]
     pieces, rows = [], []
-    for i, (a, b) in enumerate(zip(starts, ends, strict=True)):
+    for a, b in zip(starts, ends, strict=True):
         cuts = [a + j for j in np.flatnonzero(shared[vertex[a + 1:b - 1]]) + 1]
         bounds = [a, *cuts, b - 1]
         for s, e in zip(bounds[:-1], bounds[1:], strict=True):
@@ -3288,7 +3297,7 @@ def _cut_in(status: gpd.GeoDataFrame, geometries: np.ndarray, links: list[tuple]
         own = [tuple(c) for c in shapely.get_coordinates(original[row])]
         bounds = [(0, 0.0, own[0]), *sorted(set(at)), (len(own) - 1, 0.0, own[-1])]
         pieces = []
-        for (k0, t0, p0), (k1, t1, p1) in zip(bounds[:-1], bounds[1:], strict=True):
+        for (k0, _, p0), (k1, t1, p1) in zip(bounds[:-1], bounds[1:], strict=True):
             inner = own[k0 + 1:k1 + 1] if t1 > 0 else own[k0 + 1:k1]
             pieces.append(shapely.LineString([p0, *inner, p1]))
         geometry[row] = pieces[0]
@@ -3426,58 +3435,77 @@ def pedestrian_osm_status(
     crossings: gpd.GeoDataFrame | gpd.GeoSeries | None = None,
     area: Any = None,
 ) -> gpd.GeoDataFrame:
-    """Every OSM highway line, cut where it meets others, with what the rules and the filter make
-    of it, and the links that are added.
+    """Say for every OSM highway line whether it is in the pedestrian network, and why.
 
-    ``buildings`` are the OSM buildings of the same area
-    (:func:`walkscape.from_osm._osm.buildings_from_osm`); the rules need them to tell the street
-    from the road behind the houses.
+    The lines are cut where they meet, and the links that are added have a row too. In order
+    (``docs/osm_manual.md``):
 
-    ``crossings`` are the crossings OSM marks as points
-    (:func:`walkscape.from_osm._osm.crossings_from_osm`): they say where people cross where no line
-    is drawn. Without them the usual distance of the city from a junction is used.
-
-    ``area`` is the area the lines were asked for: a polygon in the CRS of ``highways_gdf``, or a
-    GeoSeries or GeoDataFrame. Outside it a line may go on in what was not downloaded, so nothing
-    there is a dead end. By default, the ground the lines cover less a margin.
-
-    In order (``docs/osm_manual.md``):
-
-    1. the ways are cut at the vertices they share (:func:`split_at_junctions`);
-    2. with ``sidewalk_policy="sidewalks"`` (default), every road that is not a walkway, walkable
-       or not, is grouped into streets and judged by the rules (:func:`sidewalk_side_status`).
-       Only a walkway that passes the filter can stand for a road's sidewalk. The crossings
-       drawn only up to a carriageway are carried on to the walkway in front
-       (:func:`_finish_crossings`), then the middle of the junctions goes;
-    3. the pedestrian filter (:func:`walkscape.from_osm._osm.pedestrian_status`) says what is walkable;
-    4. the outlines of pedestrian areas that lead nowhere go (:func:`_loose_outlines`), and an
-       area cut off from the network is linked to the line beside it (:func:`_link_areas`);
+    1. the ways are cut at the vertices they share
+       (:func:`~walkscape.from_osm.split_at_junctions`);
+    2. with ``sidewalk_policy="sidewalks"``, every road that is not a walkway, walkable or not, is
+       grouped into streets and judged by the rules. Only a walkway that passes the filter can
+       stand for a road's sidewalk. The crossings drawn only up to a carriageway are carried on to
+       the walkway in front, then the middle of the junctions goes;
+    3. the pedestrian filter (:func:`~walkscape.from_osm.pedestrian_status`) says what is walkable;
+    4. the outlines of pedestrian areas that lead nowhere go, and an area cut off from the network
+       is linked to the line beside it;
     5. the lines are cut where they touch, and the network is cleaned a step at a time: lines drawn
        twice, roads that lead only to motor traffic, roundabouts, what is left in the junctions,
-       links between what is loose (`walkscape.from_osm._cleaning`).
-
-    With ``fill_sidewalks``, off by default, a drawn sidewalk that stops short is carried on along
-    a residential road whose own tags say there is a sidewalk on that side
-    (:func:`_missing_sidewalks`), after the crossings of step 2: the lines added have
-    ``kept_by="sidewalk_fill"``. They are deduced, not in OSM.
-
-    With ``draw_sidewalks``, off by default, a residential street tagged as having a sidewalk on both
-    sides, with nothing drawn beside it, gives way at the end to a line on each side
-    (`walkscape.from_osm._drawn`): ``removed_by="drawn_sidewalks"`` for the street,
-    ``kept_by="drawn_sidewalk"`` and ``"drawn_crossing"`` for the lines. They are deduced too.
+       links between what is loose.
 
     With ``sidewalk_policy="centrelines"`` there are no rules and the filter drops the
     ``footway=sidewalk`` ways instead: one line per street, the road centreline.
 
+    Parameters
+    ----------
+    highways_gdf
+        Every OSM highway line of the area with its tags, in a projected CRS, as from
+        :func:`~walkscape.from_osm.highways_from_osm`.
+    buildings
+        The OSM buildings of the same area, as from :func:`~walkscape.from_osm.buildings_from_osm`.
+        The rules need them to tell the street from the road behind the houses.
+    sidewalk_policy
+        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
+        them out, one line per street.
+    carriageways
+        Roads missing from ``highways_gdf`` that still shape a street, such as the ones a download
+        of walkable lines leaves out.
+    offset
+        How wide a street can be, in metres. ``None`` reads it from the city.
+    unevidenced_major
+        What to do with a ``secondary`` road or above with no sidewalk tag and no sidewalk drawn:
+        ``"keep"`` or ``"remove"``.
+    unevidenced_tertiary
+        The same for a ``tertiary`` road.
+    square_name_patterns
+        Regular expressions that recognise the name of a square, which is not a street.
+    fill_sidewalks
+        If True, a drawn sidewalk that stops short is carried on along a residential road whose own
+        tags say there is a sidewalk on that side (``kept_by="sidewalk_fill"``). The lines added
+        are deduced, not in OSM.
+    draw_sidewalks
+        If True, a residential street tagged as having a sidewalk on both sides, with nothing drawn
+        beside it, gives way to a line on each side: ``removed_by="drawn_sidewalks"`` for the
+        street, ``kept_by="drawn_sidewalk"`` and ``"drawn_crossing"`` for the lines. They are
+        deduced too.
+    crossings
+        The crossings OSM marks as points, as from
+        :func:`~walkscape.from_osm.crossings_from_osm`: they say where people cross where no line
+        is drawn. Without them the usual distance of the city from a junction is used.
+    area
+        The area the lines were asked for: a polygon in the CRS of ``highways_gdf``, or a GeoSeries
+        or GeoDataFrame. Outside it a line may go on in what was not downloaded, so nothing there
+        is a dead end. ``None`` takes the ground the lines cover less a margin.
+
     Returns
     -------
     geopandas.GeoDataFrame
-        The cut lines with their tags and ``ped`` (the filter: ``"yes"``, ``"noEvidence"`` or
-        None), ``line_class`` and, with ``"sidewalks"``, the columns of
-        :func:`sidewalk_side_status` and ``area_ring`` (``"outer"`` or ``"inner"`` for the
-        outline of a pedestrian area); ``in_network``, True for a line of the pedestrian network.
-        ``attrs["sidewalk_report"]`` counts what the rules removed from the walkable lines and
-        what the filter left out.
+        The cut lines with their tags; ``ped``, the filter's answer; ``line_class``;
+        ``in_network``, True for a line of the pedestrian network; and with ``"sidewalks"``
+        ``removed_by``, ``kept_by``, what was found on each side of a road and ``area_ring``
+        (``"outer"`` or ``"inner"`` for the outline of a pedestrian area).
+        ``attrs["sidewalk_report"]`` counts what the rules removed from the walkable lines and what
+        the filter left out.
     """
     if sidewalk_policy not in SIDEWALK_POLICIES:
         raise ValueError(f"sidewalk_policy must be one of {SIDEWALK_POLICIES}, "
@@ -3590,10 +3618,30 @@ def pedestrian_osm_features(
     highways_gdf: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame,
     sidewalk_policy: str = "sidewalks", **rules: Any
 ) -> gpd.GeoDataFrame:
-    """The lines of the pedestrian network (:func:`pedestrian_osm_status`), with their tags,
-    ``ped``, ``removed_by`` and ``kept_by``. ``rules`` go to :func:`pedestrian_osm_status`
-    (``carriageways``, ``offset``, ``unevidenced_major``, ``unevidenced_tertiary``,
-    ``square_name_patterns``, ``fill_sidewalks``, ``draw_sidewalks``, ``crossings``, ``area``)."""
+    """Keep the OSM lines that make the pedestrian network, with their tags.
+
+    Parameters
+    ----------
+    highways_gdf
+        Every OSM highway line of the area with its tags, in a projected CRS, as from
+        :func:`~walkscape.from_osm.highways_from_osm`.
+    buildings
+        The OSM buildings of the same area, as from :func:`~walkscape.from_osm.buildings_from_osm`.
+        The rules need them to tell the street from the road behind the houses.
+    sidewalk_policy
+        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
+        them out, one line per street.
+    **rules
+        Options of :func:`~walkscape.from_osm.pedestrian_osm_status`: ``carriageways``, ``offset``,
+        ``unevidenced_major``, ``unevidenced_tertiary``, ``square_name_patterns``,
+        ``fill_sidewalks``, ``draw_sidewalks``, ``crossings`` and ``area``.
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        The rows of :func:`~walkscape.from_osm.pedestrian_osm_status` that are in the network, with
+        their tags, ``ped``, ``removed_by`` and ``kept_by``.
+    """
     status = pedestrian_osm_status(highways_gdf, buildings, sidewalk_policy, **rules)
     drop = (set(_STATUS_COLUMNS) - {"removed_by", "kept_by"}) | {"line_class", "in_network",
                                                                  "area_ring"}
@@ -3607,13 +3655,36 @@ def pedestrian_network_from_osm_features(
     highways_gdf: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame, crs: Any = None,
     sidewalk_policy: str = "sidewalks", **rules: Any,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """The pedestrian network (nodes, edges) from already-downloaded OSM highway lines
-    and buildings:
-    :func:`pedestrian_osm_features` joined at their ends by cityImage's ``network_from_lines``.
+    """Build the pedestrian network from OSM lines and buildings you already have.
 
-    The network is not cleaned: pseudo-nodes, islands and dead ends are left to the caller
-    (cityImage's ``clean_network``). The edges carry the report in
-    ``attrs["sidewalk_report"]``.
+    The lines of :func:`~walkscape.from_osm.pedestrian_osm_features` are joined at their ends by
+    cityImage's ``network_from_lines``. The network is not cleaned: pseudo-nodes, islands and dead
+    ends are left to the caller (cityImage's ``clean_network``).
+
+    Parameters
+    ----------
+    highways_gdf
+        Every OSM highway line of the area with its tags, in a projected CRS, as from
+        :func:`~walkscape.from_osm.highways_from_osm`.
+    buildings
+        The OSM buildings of the same area, as from :func:`~walkscape.from_osm.buildings_from_osm`.
+        The rules need them to tell the street from the road behind the houses.
+    crs
+        Projected CRS of the result, in metres. ``None`` keeps the CRS of ``highways_gdf``.
+    sidewalk_policy
+        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
+        them out, one line per street.
+    **rules
+        Options of :func:`~walkscape.from_osm.pedestrian_osm_status`: ``carriageways``, ``offset``,
+        ``unevidenced_major``, ``unevidenced_tertiary``, ``square_name_patterns``,
+        ``fill_sidewalks``, ``draw_sidewalks``, ``crossings`` and ``area``.
+
+    Returns
+    -------
+    tuple of geopandas.GeoDataFrame
+        ``(nodes, edges)``. The edges have ``u``, ``v`` and ``length``, the OSM tags, ``ped``,
+        ``removed_by`` and ``kept_by``, and carry the report of the rules in
+        ``attrs["sidewalk_report"]``.
     """
     ci = _require_cityimage("pedestrian_network_from_osm_features")
     features = pedestrian_osm_features(highways_gdf, buildings, sidewalk_policy, **rules)
@@ -3634,14 +3705,37 @@ def pedestrian_network_from_osm(
     sidewalk_policy: str = "sidewalks",
     **rules: Any,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """Download every OSM highway, building and marked crossing of an area
-    (:func:`walkscape.from_osm._osm.highways_from_osm`, ``buildings_from_osm``,
-    ``crossings_from_osm``) and build its
-    pedestrian network (:func:`pedestrian_network_from_osm_features`).
+    """Download an area from OpenStreetMap and build its pedestrian network.
 
-    ``download_method`` is ``"OSMplace"`` (``query`` a place name), ``"distance_from_address"``,
-    ``"distance_from_point"`` (with ``distance`` in metres) or ``"polygon"``. Without ``crs``
-    the network is in the local UTM zone.
+    Every OSM highway, building and marked crossing of the area is downloaded, and the network is
+    made by :func:`~walkscape.from_osm.pedestrian_network_from_osm_features`.
+
+    Parameters
+    ----------
+    query
+        What to download: a place name, an address, a ``(lat, lon)`` point or a polygon, as
+        ``download_method`` says.
+    download_method
+        ``"OSMplace"`` (a place name), ``"distance_from_address"``, ``"distance_from_point"`` or
+        ``"polygon"``.
+    distance
+        How far from the address or the point, in metres.
+    crs
+        Projected CRS of the result, in metres. ``None`` takes the local UTM zone.
+    sidewalk_policy
+        ``"sidewalks"`` puts the drawn sidewalks in the place of the road; ``"centrelines"`` leaves
+        them out, one line per street.
+    **rules
+        Options of :func:`~walkscape.from_osm.pedestrian_osm_status`: ``carriageways``, ``offset``,
+        ``unevidenced_major``, ``unevidenced_tertiary``, ``square_name_patterns``,
+        ``fill_sidewalks``, ``draw_sidewalks``, ``crossings`` and ``area``.
+
+    Returns
+    -------
+    tuple of geopandas.GeoDataFrame
+        ``(nodes, edges)``. The edges have ``u``, ``v`` and ``length``, the OSM tags, ``ped``,
+        ``removed_by`` and ``kept_by``, and carry the report of the rules in
+        ``attrs["sidewalk_report"]``.
     """
     highways = highways_from_osm(query, download_method, distance, crs)
     buildings = buildings_from_osm(query, download_method, distance, crs)

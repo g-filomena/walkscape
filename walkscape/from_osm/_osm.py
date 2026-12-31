@@ -211,10 +211,21 @@ def _pedestrian_status(row: pd.Series | dict, drop_sidewalks: bool = False) -> s
 
 
 def pedestrian_status(highways_gdf: gpd.GeoDataFrame, drop_sidewalks: bool = False) -> pd.Series:
-    """The pedestrian filter on every row: ``"yes"``, ``"noEvidence"`` or None (not walkable).
+    """Say for every line whether people may walk on it, from its tags.
 
-    With ``drop_sidewalks`` a ``footway=sidewalk`` is not walkable either: one line per street,
-    the road centreline.
+    Parameters
+    ----------
+    highways_gdf
+        OSM highway lines with their tags.
+    drop_sidewalks
+        If True, a ``footway=sidewalk`` is not walkable either: one line per street, the road
+        centreline.
+
+    Returns
+    -------
+    pandas.Series
+        ``"yes"`` where the tags say people may walk, ``"noEvidence"`` where nothing says they may
+        not, None where the line is not walkable.
     """
     columns = [c for c in highways_gdf.columns
                if c in _FILTER_COLUMNS or str(c).startswith("sidewalk")]
@@ -229,13 +240,29 @@ def highways_from_osm(
     distance: float | None = None,
     crs: Any = None,
 ) -> gpd.GeoDataFrame:
-    """Every OSM ``highway=*`` line of an area, with all its tags, through cityImage's
-    ``features_from_osm`` (OSMnx). A pedestrian area (``highway=pedestrian|footway`` +
-    ``area=yes``) comes as the outline of its polygon; other polygons are left out.
+    """Download every OSM ``highway=*`` line of an area, with all its tags.
 
-    ``download_method`` is ``"OSMplace"`` (``query`` a place name), ``"distance_from_address"``,
-    ``"distance_from_point"`` (with ``distance`` in metres) or ``"polygon"``. Without ``crs`` the
-    lines are projected to their local UTM zone. The OSM ``element`` and ``id`` become columns.
+    The download is cityImage's ``features_from_osm`` (OSMnx). A pedestrian area
+    (``highway=pedestrian|footway`` + ``area=yes``) comes as the outline of its polygon; other
+    polygons are left out.
+
+    Parameters
+    ----------
+    query
+        What to download: a place name, an address, a ``(lat, lon)`` point or a polygon, as
+        ``download_method`` says.
+    download_method
+        ``"OSMplace"`` (a place name), ``"distance_from_address"``, ``"distance_from_point"`` or
+        ``"polygon"``.
+    distance
+        How far from the address or the point, in metres.
+    crs
+        Projected CRS of the result, in metres. ``None`` takes the local UTM zone.
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        One row per line, with the OSM tags, ``element`` and ``id`` as columns.
     """
     ci = _require_cityimage("highways_from_osm")
     features = ci.features_from_osm(query, {"highway": True}, download_method=download_method,
@@ -258,9 +285,29 @@ def buildings_from_osm(
     distance: float | None = None,
     crs: Any = None,
 ) -> gpd.GeoDataFrame:
-    """Every OSM ``building=*`` polygon of an area, with all its tags, through cityImage's
-    ``features_from_osm`` (OSMnx): what the sidewalk rules need beside the highways of
-    :func:`highways_from_osm`, whose arguments these are."""
+    """Download every OSM ``building=*`` polygon of an area, with all its tags.
+
+    The sidewalk rules need them beside the highways of
+    :func:`~walkscape.from_osm.highways_from_osm`.
+
+    Parameters
+    ----------
+    query
+        What to download: a place name, an address, a ``(lat, lon)`` point or a polygon, as
+        ``download_method`` says.
+    download_method
+        ``"OSMplace"`` (a place name), ``"distance_from_address"``, ``"distance_from_point"`` or
+        ``"polygon"``.
+    distance
+        How far from the address or the point, in metres.
+    crs
+        Projected CRS of the result, in metres. ``None`` takes the local UTM zone.
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        One row per building, with the OSM tags as columns.
+    """
     ci = _require_cityimage("buildings_from_osm")
     features = ci.features_from_osm(query, {"building": True}, download_method=download_method,
                                     distance=distance)
@@ -282,9 +329,29 @@ def crossings_from_osm(
     distance: float | None = None,
     crs: Any = None,
 ) -> gpd.GeoDataFrame:
-    """The crossings OSM marks as points on the roads of an area (``highway=crossing``), without the
-    ones where nobody may cross (``crossing=no``), through cityImage's ``features_from_osm``
-    (OSMnx). The arguments are those of :func:`highways_from_osm`."""
+    """Download the crossings OSM marks as points on the roads of an area.
+
+    These are the ``highway=crossing`` nodes, without the ones where nobody may cross
+    (``crossing=no``).
+
+    Parameters
+    ----------
+    query
+        What to download: a place name, an address, a ``(lat, lon)`` point or a polygon, as
+        ``download_method`` says.
+    download_method
+        ``"OSMplace"`` (a place name), ``"distance_from_address"``, ``"distance_from_point"`` or
+        ``"polygon"``.
+    distance
+        How far from the address or the point, in metres.
+    crs
+        Projected CRS of the result, in metres. ``None`` takes the local UTM zone.
+
+    Returns
+    -------
+    geopandas.GeoDataFrame
+        One row per crossing point, with the OSM tags as columns.
+    """
     ci = _require_cityimage("crossings_from_osm")
     features = ci.features_from_osm(query, {"highway": "crossing"}, download_method=download_method,
                                     distance=distance)

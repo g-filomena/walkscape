@@ -1,9 +1,16 @@
 # Changelog
 
-Dates are absolute. Keep `Unreleased` at the top and move its contents under a
-version heading when one is cut.
+All notable changes to **walkscape** are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/). It is an alpha: until 1.0 a minor version can change rules
+and column names.
 
-## Unreleased
+## [Unreleased]
+
+## [0.7.0] — 2026-12-31
+
+The first release: the OSM modules (`from_osm`, `streets`, `isovists`), on cityImage 3. Entries by date,
+newest first.
 
 ### 2026-12-31 — cycleways, and the last pieces in the junctions
 
@@ -123,11 +130,6 @@ Measured on Turin and Krakow.
   beside it. Squares and roundabouts always go.
 - **Half-drawn crossings** are carried on, straight ahead, to the walkway in front
   (`kept_by="crossing_link"`).
-
-## 0.7.0 — 2026-11-30
-
-The OSM modules (`sidewalks`, `streets`, `isovists`), on cityImage 3.0. Entries by date, newest
-first.
 
 ### 2026-11-30 — OSM: download, rules, then the pedestrian filter
 

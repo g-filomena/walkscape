@@ -1,7 +1,7 @@
 """Which street each edge of a pedestrian network belongs to.
 
-A street in OSM is often several parallel ways: a carriageway and its side
-roads (a corso and its controviali), the two halves of a dual carriageway, a
+A street in OSM is often several parallel ways: the carriageway of a boulevard
+and its side roads, the two halves of a dual carriageway, a
 pedestrian street and the arcades along it, a road and its separately mapped
 sidewalks. Each is an edge of its own, so a quantity counted per edge (flows,
 lighting) is split across them. `street_corridors` assigns each edge the
@@ -10,7 +10,7 @@ for a network built by `walkscape.from_osm.sidewalks.pedestrian_network_from_osm
 against the roads that network left out.
 
 Where the sidewalks replace a carriageway its class goes with it: the network of
-a ``primary`` corso is made of ``residential`` controviali and ``footway``
+a ``primary`` boulevard is made of ``residential`` side roads and ``footway``
 sidewalks. ``street_class`` gives it back to them.
 
 Needs cityImage (`pip install walkscape[streets]`) for `label_streets` only.
@@ -176,7 +176,7 @@ def street_corridors(
 
     - a sidewalk and a side road take the highest class (:data:`ROAD_RANKS`) among the roads of
       their street within ``max_width`` of the edge's midpoint, reference roads included; the
-      nearest one on equal rank. Not the nearest of all, which on a corso is the controviale,
+      nearest one on equal rank. Not the nearest of all, which on a boulevard is the side road,
       nor the highest of the whole street, whose class can change on the way. A side road of a
       higher class than those keeps its own;
     - a walkway of no street tagged ``footway=sidewalk`` that runs alongside an unnamed road, by
@@ -206,7 +206,7 @@ def street_corridors(
         Roads that are not in the network, with ``highway`` and ``name``: typically those
         a pedestrian network leaves out, such as a carriageway tagged ``foot=no`` or one whose
         sidewalks replaced it. They take part in the streets as roads do, and get no row: the
-        controviali of a corso whose central carriageway is not walkable are still its side
+        side roads of a boulevard whose central carriageway is not walkable are still its side
         roads, and the sidewalks of a removed carriageway still its sidewalks. An unnamed one
         is in no street, and only gives its ``street_class`` to the sidewalks beside it. Roads
         also in the network may be included. Reprojected to the CRS of ``edges_gdf``.
@@ -393,16 +393,24 @@ def label_streets(
     sidewalk_policy: str = "sidewalks",
     **kwargs: Any,
 ) -> gpd.GeoDataFrame:
-    """Return the edges of a pedestrian network built from OSM features with the street each
-    belongs to, and its class.
+    """Add to the edges of a pedestrian network the street each belongs to, and its class.
 
-    ``edges_gdf`` comes from
-    :func:`walkscape.from_osm.sidewalks.pedestrian_network_from_osm_features(highways_gdf,
-    buildings, crs, sidewalk_policy)`. The roads the network left out (a carriageway tagged
-    ``foot=no``, one whose sidewalks replaced it) are passed to :func:`street_corridors` as
-    ``reference_roads``, so the side roads of a corso whose central carriageway is not walkable
-    are still side roads, the sidewalks of a removed carriageway still its sidewalks, and both
-    have its class. ``kwargs`` go to :func:`street_corridors`.
+    The roads the network left out (a carriageway tagged ``foot=no``, one whose sidewalks replaced
+    it) are passed to :func:`street_corridors` as ``reference_roads``. So the side roads of a
+    boulevard whose central carriageway is not walkable are still side roads, the sidewalks of a
+    removed carriageway still its sidewalks, and both have its class.
+
+    Parameters
+    ----------
+    edges_gdf
+        Edges from :func:`~walkscape.from_osm.pedestrian_network_from_osm_features`, or from
+        :func:`~walkscape.from_osm.pedestrian_network_from_osm`.
+    highways_gdf, buildings
+        The OSM lines and buildings the network was made from.
+    sidewalk_policy
+        The policy the network was made with.
+    **kwargs
+        Options of :func:`street_corridors`.
 
     Returns
     -------

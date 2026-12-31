@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: If you use walkscape in your research, please cite it with the version you used.
+title: "walkscape: pedestrian networks from OpenStreetMap"
+type: software
+authors:
+  - family-names: Filomena
+    given-names: Gabriele
+    orcid: https://orcid.org/0000-0001-6380-7264
+version: 0.7.0
+date-released: 2026-12-31
+license: GPL-3.0-or-later
+repository-code: https://github.com/g-filomena/walkscape
+url: https://walkscape.readthedocs.io
+keywords:
+  - OpenStreetMap
+  - pedestrian network
+  - sidewalks
+  - walkability
+  - GIS

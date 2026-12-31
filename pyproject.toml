@@ -9,26 +9,90 @@ description = "Pedestrian networks from OpenStreetMap, and measures along them"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [
-  {name = "Gabriele Filomena"}
+  { name = "Gabriele Filomena", email = "gabriele.filomena@liverpool.ac.uk" }
 ]
+keywords = [
+  "OpenStreetMap",
+  "pedestrian network",
+  "sidewalks",
+  "walkability",
+  "GIS",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: GIS",
+]
+
 dependencies = [
-  "geopandas>=0.14",
-  "shapely>=2.0",
-  "networkx>=3.0",
-  "pandas>=2.0",
-  "numpy>=1.24"
+  "geopandas>=1.1.1",
+  "networkx>=3.3",
+  "numpy>=2.0",
+  "pandas>=2.2.2",
+  "shapely>=2.1",
+]
+
+[project.optional-dependencies]
+# The OSM download and the network (walkscape.from_osm), and walkscape.streets.label_streets, which
+# use cityImage's features_from_osm and network_from_lines.
+streets = [
+  "cityImage>=3.0.0",
+]
+test = [
+  "pytest>=8",
+]
+docs = [
+  "myst-parser>=4",
+  "pydata-sphinx-theme>=0.15",
+  "sphinx>=8",
+  "sphinx-autodoc-typehints>=2",
+  "sphinxcontrib-mermaid>=1",
+]
+dev = [
+  "build>=1.2",
+  "pytest>=8",
+  "ruff>=0.6",
+  "twine>=5",
 ]
 
 [project.urls]
 Homepage = "https://github.com/g-filomena/walkscape"
+Documentation = "https://walkscape.readthedocs.io"
+Repository = "https://github.com/g-filomena/walkscape"
+Issues = "https://github.com/g-filomena/walkscape/issues"
 Changelog = "https://github.com/g-filomena/walkscape/blob/main/CHANGELOG.md"
-
-[project.optional-dependencies]
-test = ["pytest>=7"]
-# walkscape.from_osm.sidewalks (OSM download, network) and walkscape.streets.label_streets, which
-# use cityImage's features_from_osm and network_from_lines.
-streets = ["cityImage>=3.0.0"]
 
 [tool.setuptools.packages.find]
 include = ["walkscape*"]
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers --disable-warnings"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = [
+  "build",
+  "dist",
+  "*.egg-info",
+  ".ipynb_checkpoints",
+  "*.ipynb",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+docstring-code-format = true

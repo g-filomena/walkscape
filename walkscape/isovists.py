@@ -176,9 +176,10 @@ def _isovist_chunk(points):
     near = [[] for _ in range(len(points))]
     inside = [set() for _ in range(len(points))]
     if len(c["polygons"]):
-        for i, j in zip(*tree.query(shapely.buffer(observers, max_distance, quad_segs=2))):
+        for i, j in zip(*tree.query(shapely.buffer(observers, max_distance, quad_segs=2)),
+                        strict=True):
             near[i].append(j)
-        for i, j in zip(*tree.query(observers, predicate="within")):
+        for i, j in zip(*tree.query(observers, predicate="within"), strict=True):
             inside[i].add(j)
     out = np.empty((len(points), 4))
     for i, origin in enumerate(points):

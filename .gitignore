@@ -13,6 +13,14 @@ __pycache__/
 *.egg-info/
 .ipynb_checkpoints/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Builds of the package and of the documentation
+build/
+dist/
+docs/_build/
+docs/api/
 
 # Notebook HTML exports
 *.html
