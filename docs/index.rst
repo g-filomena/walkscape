@@ -14,6 +14,12 @@ Introduction
 OpenStreetMap data, either provided by the user as GeoPandas GeoDataFrames or directly downloaded
 through OSMnx.
 
+.. note::
+
+   ``walkscape`` is in development: the rules, the thresholds and the names of the columns may
+   change across versions. It is therefore recommended to indicate the version employed in any
+   analysis.
+
 Motivation
 ----------
 

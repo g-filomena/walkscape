@@ -1,6 +1,7 @@
 [![Actions Status](https://github.com/g-filomena/walkscape/actions/workflows/tests.yml/badge.svg)](https://github.com/g-filomena/walkscape/actions)
 [![PyPI version](https://img.shields.io/pypi/v/walkscape.svg)](https://pypi.org/project/walkscape/)
 [![Documentation Status](https://img.shields.io/readthedocs/walkscape/latest?label=docs)](https://walkscape.readthedocs.io/en/latest/?badge=latest)
+[![Status: in development](https://img.shields.io/badge/status-in%20development-orange.svg)](https://github.com/g-filomena/walkscape/blob/main/CHANGELOG.md)
 [![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](https://github.com/g-filomena/walkscape/blob/main/LICENSE)
 
 # walkscape
@@ -23,6 +24,9 @@ side roads and the sidewalks on each side. When all the walkable lines are emplo
 included two or three times in the network; when only the roads are employed, the sidewalks that have
 been mapped are neglected. walkscape identifies, for each street, the lines that represent where people
 walk.
+
+**walkscape is in development**: the rules, the thresholds and the names of the columns may change
+across versions. It is therefore recommended to indicate the version employed in any analysis.
 
 For full documentation and examples, see the
 [walkscape documentation](https://walkscape.readthedocs.io/en/latest/).
@@ -155,7 +159,6 @@ other modules.
 - The network includes a small number of links that are not in OpenStreetMap, for example around
   roundabouts or between the end of a sidewalk and the closest line. These are identified by the column
   `kept_by`.
-- The package is at an alpha stage: rules and column names may change across versions.
 
 ## Development checks
 
